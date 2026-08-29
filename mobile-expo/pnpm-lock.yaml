@@ -17,6 +17,9 @@ importers:
       expo-constants:
         specifier: ^18.0.0
         version: 18.0.13(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(supports-color@8.1.1)
+      expo-image-picker:
+        specifier: ~17.0.11
+        version: 17.0.11(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3))
       expo-linear-gradient:
         specifier: ^57.0.1
         version: 57.0.1(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)
@@ -1381,6 +1384,16 @@ packages:
       expo: '*'
       react: '*'
       react-native: '*'
+
+  expo-image-loader@6.0.0:
+    resolution: {integrity: sha512-nKs/xnOGw6ACb4g26xceBD57FKLFkSwEUTDXEDF3Gtcu3MqF3ZIYd3YM+sSb1/z9AKV1dYT7rMSGVNgsveXLIQ==}
+    peerDependencies:
+      expo: '*'
+
+  expo-image-picker@17.0.11:
+    resolution: {integrity: sha512-/apkoyukDvsCHHb9fzP+F34A1uQqSzUtYH/2P/xJACNEwq+mwEXjXvVU8bzlJq6ih0Qo1+tpVivIa7B9kYSwOQ==}
+    peerDependencies:
+      expo: '*'
 
   expo-keep-awake@15.0.8:
     resolution: {integrity: sha512-YK9M1VrnoH1vLJiQzChZgzDvVimVoriibiDIFLbQMpjYBnvyfUeHJcin/Gx1a+XgupNXy92EQJLgI/9ZuXajYQ==}
@@ -4518,6 +4531,15 @@ snapshots:
       fontfaceobserver: 2.3.0
       react: 19.1.4
       react-native: 0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1)
+
+  expo-image-loader@6.0.0(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3)):
+    dependencies:
+      expo: 54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3)
+
+  expo-image-picker@17.0.11(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3)):
+    dependencies:
+      expo: 54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3)
+      expo-image-loader: 6.0.0(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3))
 
   expo-keep-awake@15.0.8(expo@54.0.36(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.6(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.4)(react@19.1.4)(supports-color@8.1.1))(react@19.1.4)(supports-color@8.1.1)(typescript@5.9.3))(react@19.1.4):
     dependencies:

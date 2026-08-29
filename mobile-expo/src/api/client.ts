@@ -2,7 +2,19 @@ import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 
 const TOKEN_KEY = "koue_manager_token";
-const API_URL = (Constants.expoConfig?.extra?.apiUrl as string) ?? "http://127.0.0.1:8020/api/v1";
+
+const resolveApiBaseUrl = () => {
+  const configuredUrl = (Constants.expoConfig?.extra?.apiUrl as string | undefined) ??
+    (process.env.EXPO_PUBLIC_API_URL as string | undefined);
+
+  if (configuredUrl) return configuredUrl;
+
+  // Sur un téléphone physique, 127.0.0.1 pointe vers le mobile lui-même.
+  // On force donc l'IP locale du PC sur le même Wi‑Fi, avec un fallback compatible émulateur.
+  return "http://192.168.1.80:8020/api/v1";
+};
+
+const API_URL = resolveApiBaseUrl();
 
 export async function getToken() {
   return SecureStore.getItemAsync(TOKEN_KEY);
@@ -27,7 +39,7 @@ export async function login(email: string, mot_de_passe: string) {
 export async function api<T>(path: string, options: RequestInit & { skipAuth?: boolean } = {}) {
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
-  headers.set("Content-Type", "application/json");
+  if (!(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
 
   if (!options.skipAuth) {
     const token = await getToken();
@@ -35,9 +47,16 @@ export async function api<T>(path: string, options: RequestInit & { skipAuth?: b
   }
 
   const response = await fetch(`${API_URL}/${path}`, { ...options, headers });
-  const json = await response.json();
+
+  let json: any = {};
+  try {
+    json = await response.json();
+  } catch {
+    json = {};
+  }
+
   if (!response.ok || json.statut === "erreur") {
-    throw new Error(json.message ?? "Erreur API");
+    throw new Error(json.message ?? `Erreur API (${response.status || "inconnue"})`);
   }
   return json as T & { statut: "ok" };
 }

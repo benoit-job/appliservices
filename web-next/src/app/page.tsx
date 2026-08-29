@@ -1,6 +1,6 @@
 "use client";
 
-import { CSSProperties, FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import { CSSProperties, FormEvent, ReactNode, isValidElement, useEffect, useMemo, useState } from "react";
 import Swal from "sweetalert2";
 import { type Language, getTranslation } from "./translations";
 import { ChartGrid } from "../components/ChartPanel";
@@ -54,8 +54,11 @@ export default function Home() {
   const [editingPlatform, setEditingPlatform] = useState(false);
   const [profileForm, setProfileForm] = useState({ nom: "", email: "", telephone: "", statut: "actif" });
   const [platformForm, setPlatformForm] = useState({ nom: "", slug: "", email_contact: "", telephone_contact: "", adresse: "" });
+  const [platformImage, setPlatformImage] = useState<File | null>(null);
+  const [platformImagePreview, setPlatformImagePreview] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [refs, setRefs] = useState<References>({ types_activites: [], categories_transactions: [], activites: [], utilisateurs: [], roles: [] });
@@ -141,6 +144,7 @@ export default function Home() {
         telephone_contact: user.plateforme?.telephone_contact ?? "",
         adresse: user.plateforme?.adresse ?? "",
       });
+      setPlatformImagePreview(user.plateforme?.image_url ?? null);
     }
   }, [user]);
 
@@ -162,6 +166,12 @@ export default function Home() {
       window.clearInterval(timer);
       setLoading(false);
     }
+  }
+
+  async function toggleOfflineMode() {
+    await runLoader(async () => {
+      setOfflineMode((value) => !value);
+    });
   }
 
   async function chargerBase() {
@@ -294,21 +304,23 @@ export default function Home() {
   async function savePlatform() {
     if (!user?.plateforme?.id) return;
 
-    const payload = {
-      nom: platformForm.nom,
-      slug: platformForm.slug,
-      email_contact: platformForm.email_contact,
-      telephone_contact: platformForm.telephone_contact,
-      adresse: platformForm.adresse,
-      statut: user.plateforme.statut ?? "actif",
-      limite_utilisateurs: user.plateforme.limite_utilisateurs ?? 10,
-      limite_activites: user.plateforme.limite_activites ?? 25,
-    };
+    const payload = new FormData();
+    payload.append("nom", platformForm.nom);
+    payload.append("slug", platformForm.slug);
+    payload.append("email_contact", platformForm.email_contact);
+    payload.append("telephone_contact", platformForm.telephone_contact);
+    payload.append("adresse", platformForm.adresse);
+    payload.append("statut", user.plateforme.statut ?? "actif");
+    payload.append("limite_utilisateurs", String(user.plateforme.limite_utilisateurs ?? 10));
+    payload.append("limite_activites", String(user.plateforme.limite_activites ?? 25));
+    if (platformImage) payload.append("image", platformImage);
 
-    await api(`plateformes/${user.plateforme.id}`, { method: "PUT", body: JSON.stringify(payload) });
+    await api(`plateformes/${user.plateforme.id}`, { method: "POST", body: payload, headers: { "X-HTTP-Method-Override": "PUT" } });
     const response = await api<{ utilisateur: User }>("moi");
     localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
     setUser(response.utilisateur);
+    setPlatformImage(null);
+    setPlatformImagePreview(response.utilisateur.plateforme?.image_url ?? null);
     setEditingPlatform(false);
     showToast(t("platformSaved"));
   }
@@ -650,6 +662,16 @@ export default function Home() {
             <label className="search">⌕<input placeholder="Search in Koue Manager" /></label>
             <div className="top-actions">
               <button className="icon-button" type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); }} title="Plein écran">▦</button>
+              <button
+                className={`icon-button ${offlineMode ? "active" : ""}`}
+                type="button"
+                onClick={() => void toggleOfflineMode()}
+                title={offlineMode ? t("switchInline") : t("switchOffline")}
+                aria-label={offlineMode ? t("switchInline") : t("switchOffline")}
+                aria-pressed={offlineMode}
+              >
+                {offlineMode ? "↯" : "⇄"}
+              </button>
               
               <div style={{ position: "relative" }}>
                 <span className="flag" onClick={() => setLangMenuOpen(!langMenuOpen)} style={{ cursor: "pointer", fontSize: 18 }}>{lang === "fr" ? "🇫🇷" : lang === "en" ? "🇬🇧" : "🇪🇸"}</span>
@@ -1095,6 +1117,35 @@ export default function Home() {
               </div>
             ) : (
               <form className="info-form" onSubmit={(event) => { event.preventDefault(); void savePlatform(); }}>
+                <label
+                  className="logo-dropzone"
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const file = event.dataTransfer.files[0];
+                    if (file) {
+                      if (!file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
+                      setPlatformImage(file);
+                      setPlatformImagePreview(URL.createObjectURL(file));
+                    }
+                  }}
+                >
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      if (!file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
+                      setPlatformImage(file);
+                      setPlatformImagePreview(URL.createObjectURL(file));
+                    }}
+                  />
+                  <span className="logo-dropzone-preview">
+                    {platformImagePreview ? <img src={platformImagePreview} alt={t("platformLogo")} /> : <span aria-hidden="true">+</span>}
+                  </span>
+                  <span><strong>{t("platformLogo")}</strong><small>{t("dropLogo")}</small></span>
+                </label>
                 <div className="field-grid">
                   <label className="field-group"><span>Nom</span><input value={platformForm.nom} onChange={(event) => setPlatformForm((prev) => ({ ...prev, nom: event.target.value }))} /></label>
                   <label className="field-group"><span>Slug</span><input value={platformForm.slug} onChange={(event) => setPlatformForm((prev) => ({ ...prev, slug: event.target.value }))} /></label>
@@ -1178,6 +1229,31 @@ export default function Home() {
 
     return <>
       <PageTitle title="Paramètres" subtitle="Configuration globale de KOUECONSOLIDATED." />
+      <Panel title={t("platformLogo")}>
+        <label
+          className="logo-dropzone"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            const file = event.dataTransfer.files[0];
+            if (!file || !file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
+            setPlatformImage(file);
+            setPlatformImagePreview(URL.createObjectURL(file));
+          }}
+        >
+          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (!file || !file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
+            setPlatformImage(file);
+            setPlatformImagePreview(URL.createObjectURL(file));
+          }} />
+          <span className="logo-dropzone-preview">
+            {platformImagePreview ? <img src={platformImagePreview} alt={t("platformLogo")} /> : <span aria-hidden="true">+</span>}
+          </span>
+          <span><strong>{t("platformLogo")}</strong><small>{t("dropLogo")}</small></span>
+        </label>
+        <div className="action-row"><button className="btn primary" type="button" onClick={() => void savePlatform()}>{t("save")}</button></div>
+      </Panel>
       <Panel title="Paramètres">
         <form className="settings-form" onSubmit={submitParametres}>
           {parametres.map((p) => (
@@ -1266,7 +1342,63 @@ if (typeof document !== "undefined" && !document.getElementById(DT_STYLE_ID)) {
     }
     .koue-skel-sm  { height: 10px; width: 60%; }
     .koue-skel-xs  { height: 10px; width: 40%; }
-    .koue-th-sort:hover { color: var(--primary-light) !important; }
+    @keyframes koue-zig {
+      0%, 100% { transform: translateY(0); opacity: .46; }
+      50% { transform: translateY(8px); opacity: 1; }
+    }
+    .koue-dt-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 12px 12px 0 0;
+      background: var(--surface);
+    }
+    .koue-dt-search,
+    .koue-dt-filter {
+      min-height: 38px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .koue-dt-search {
+      width: min(320px, 100%);
+      padding: 8px 12px;
+    }
+    .koue-dt-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    .koue-dt-filter {
+      max-width: 190px;
+      padding: 8px 10px;
+    }
+    .koue-zig-loader {
+      min-height: 58px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      width: 100%;
+    }
+    .koue-zig-loader span {
+      width: clamp(48px, 12vw, 150px);
+      height: 7px;
+      border-radius: 999px;
+      background: var(--green);
+      animation: koue-zig .72s ease-in-out infinite;
+    }
+    .koue-zig-loader span:nth-child(2) { animation-delay: .12s; transform: translateY(8px); }
+    .koue-zig-loader span:nth-child(3) { animation-delay: .24s; }
+    .koue-th-sort:hover { color: var(--blue) !important; }
     .koue-th-sort { cursor: pointer; user-select: none; }
     .koue-tr:hover td { background: var(--accent-bg); }
     .koue-dt-page-btn {
@@ -1290,7 +1422,7 @@ if (typeof document !== "undefined" && !document.getElementById(DT_STYLE_ID)) {
   document.head.appendChild(s);
 }
 
-const PAGE_SIZE_DEFAULT = 10;
+const PAGE_SIZE_DEFAULT = 15;
 
 function Table({
   heads,
@@ -1308,11 +1440,38 @@ function Table({
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Record<number, string>>({});
+  const labels = getDataTableLabels();
 
-  const rowCount = rows.length;
+  const indexedRows = useMemo(() => rows.map((cells, index) => ({
+    cells,
+    index,
+    text: cells.map(cellText),
+  })), [rows]);
+  const filterOptions = useMemo(() => heads.map((_, col) => {
+    const values = Array.from(new Set(indexedRows.map((row) => row.text[col]).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    return values.length > 1 && values.length <= 18 ? values : [];
+  }), [heads, indexedRows]);
+  const filteredRows = useMemo(() => {
+    const normalizedQuery = normalizeText(query);
+    return indexedRows.filter((row) => {
+      const matchesSearch = !normalizedQuery || normalizeText(row.text.join(" ")).includes(normalizedQuery);
+      const matchesFilters = Object.entries(filters).every(([key, value]) => !value || row.text[Number(key)] === value);
+      return matchesSearch && matchesFilters;
+    });
+  }, [filters, indexedRows, query]);
+  const sortedRows = useMemo(() => {
+    if (sortCol === null) return filteredRows;
+    return [...filteredRows].sort((a, b) => compareCellText(a.text[sortCol] ?? "", b.text[sortCol] ?? "", sortDir) || a.index - b.index);
+  }, [filteredRows, sortCol, sortDir]);
+
+  useEffect(() => setPage(0), [query, filters, rows.length, pageSize]);
+
+  const rowCount = sortedRows.length;
   const totalPages = Math.max(1, Math.ceil(rowCount / pageSize));
   const safePage = Math.min(page, totalPages - 1);
-  const pagedRows = rows.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const pagedRows = sortedRows.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const effectiveEmpty = loading ? false : rowCount === 0;
 
   const handleSort = (idx: number) => {
@@ -1333,12 +1492,35 @@ function Table({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 0, marginTop: 12 }}>
+      <div className="koue-dt-toolbar">
+        <input
+          className="koue-dt-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={labels.search}
+          aria-label={labels.search}
+        />
+        <div className="koue-dt-filters">
+          {filterOptions.map((options, index) => options.length > 0 && (
+            <select
+              key={heads[index]}
+              className="koue-dt-filter"
+              value={filters[index] ?? ""}
+              onChange={(event) => setFilters((current) => ({ ...current, [index]: event.target.value }))}
+              aria-label={`${labels.filter} ${heads[index]}`}
+            >
+              <option value="">{labels.all} · {heads[index]}</option>
+              {options.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          ))}
+        </div>
+      </div>
       <div
         style={{
           overflowX: "auto",
           background: "var(--surface)",
           border: "1px solid var(--line)",
-          borderRadius: 14,
+          borderRadius: "0 0 12px 12px",
           borderBottomLeftRadius: rowCount > pageSize ? 0 : 14,
           borderBottomRightRadius: rowCount > pageSize ? 0 : 14,
         }}
@@ -1357,7 +1539,7 @@ function Table({
                     color: sortCol === i ? "var(--primary-light)" : "var(--muted)",
                     fontSize: 11,
                     textTransform: "uppercase",
-                    letterSpacing: 1,
+                    letterSpacing: 0,
                     fontWeight: 700,
                     borderBottom: "1px solid var(--line)",
                     whiteSpace: "nowrap",
@@ -1372,6 +1554,13 @@ function Table({
           <tbody>
             {/* ── Skeleton loading ── */}
             {loading && (
+              <tr>
+                <td colSpan={heads.length} style={{ padding: "16px 20px" }}>
+                  <div className="koue-zig-loader" aria-label={labels.loading}><span /><span /><span /></div>
+                </td>
+              </tr>
+            )}
+            {false && loading && (
               <>
                 {[0, 1, 2].map((skIdx) => (
                   <tr key={`sk-${skIdx}`} style={{ borderBottom: "1px solid var(--line)" }}>
@@ -1418,15 +1607,15 @@ function Table({
                     textAlign: "center",
                   }}
                 >
-                  Aucune donnée trouvée.
+                  {labels.noResults}
                 </td>
               </tr>
             )}
 
             {/* ── Data rows (paginated) ── */}
             {!loading && !effectiveEmpty && pagedRows.map((row, i) => (
-              <tr key={i} className="koue-tr">
-                {row.map((cell, j) => (
+              <tr key={`${row.index}-${i}`} className="koue-tr">
+                {row.cells.map((cell, j) => (
                   <td key={j} style={{ padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>{cell}</td>
                 ))}
               </tr>
@@ -1452,7 +1641,7 @@ function Table({
           }}
         >
           <span style={{ color: "var(--muted)", fontSize: 12 }}>
-            {rowCount} entrée{rowCount > 1 ? "s" : ""}
+            {labels.totalRows.replace("{{count}}", String(rowCount))}
           </span>
           {totalPages > 1 && (
             <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1496,6 +1685,41 @@ function Table({
       )}
     </div>
   );
+}
+
+function getDataTableLabels() {
+  const lang = typeof localStorage !== "undefined" ? localStorage.getItem("koue_lang") as Language | null : null;
+  const activeLang: Language = lang === "en" || lang === "es" || lang === "fr" ? lang : "fr";
+  return {
+    search: getTranslation(activeLang, "search"),
+    filter: getTranslation(activeLang, "filter"),
+    all: getTranslation(activeLang, "all"),
+    loading: getTranslation(activeLang, "loadingData"),
+    noResults: getTranslation(activeLang, "noResults"),
+    previous: getTranslation(activeLang, "previous"),
+    next: getTranslation(activeLang, "next"),
+    totalRows: getTranslation(activeLang, "totalRows"),
+  };
+}
+
+function cellText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(cellText).join(" ").trim();
+  if (isValidElement<{ children?: ReactNode }>(node)) return cellText(node.props.children);
+  return "";
+}
+
+function normalizeText(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+}
+
+function compareCellText(a: string, b: string, direction: "asc" | "desc") {
+  const left = Number(a.replace(/[^\d,.-]/g, "").replace(",", "."));
+  const right = Number(b.replace(/[^\d,.-]/g, "").replace(",", "."));
+  const bothNumeric = Number.isFinite(left) && Number.isFinite(right) && /\d/.test(a) && /\d/.test(b);
+  const result = bothNumeric ? left - right : a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+  return direction === "asc" ? result : -result;
 }
 
 function Select({ name, label, items, optional = false }: { name: string; label: string; items: Named[]; optional?: boolean }) {

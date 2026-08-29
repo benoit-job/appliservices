@@ -20,7 +20,7 @@ Architecture cible livrée dans ce dossier :
 cd api-laravel
 composer install --no-dev
 php artisan migrate:fresh --seed --force
-php artisan serve --host=127.0.0.1 --port=8020
+php artisan serve --host=0.0.0.0 --port=8020
 ```
 
 API :
@@ -68,7 +68,7 @@ pnpm install
 pnpm exec expo start
 ```
 
-Sur téléphone physique, remplacer dans `mobile-expo/app.json` :
+Sur téléphone physique, le serveur Laravel doit écouter sur toutes les interfaces réseau. Utiliser `--host=0.0.0.0` ci-dessus, puis vérifier que le téléphone et le PC sont sur le même Wi-Fi. L'adresse configurée dans `mobile-expo/app.json` doit être l'IPv4 locale actuelle du PC :
 
 ```json
 "apiUrl": "http://127.0.0.1:8020/api/v1"

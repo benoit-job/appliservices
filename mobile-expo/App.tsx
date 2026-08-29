@@ -1,4 +1,4 @@
-import { ComponentProps, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ComponentProps, createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Animated,
@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ImagePicker from "expo-image-picker";
 import { type Language, getTranslation } from "./translations";
 import { api, clearToken, getToken, login, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
@@ -132,7 +133,7 @@ export default function App() {
   const [editingProfile, setEditingProfile] = useState(false);
   const [editingPlatform, setEditingPlatform] = useState(false);
   const [profileForm, setProfileForm] = useState({ nom: "", email: "", telephone: "", statut: "actif" });
-  const [platformForm, setPlatformForm] = useState({ nom: "", slug: "", email_contact: "", telephone_contact: "", adresse: "" });
+  const [platformForm, setPlatformForm] = useState({ nom: "", slug: "", email_contact: "", telephone_contact: "", adresse: "", imageUri: "" });
   const [dashboard, setDashboard] = useState<Dashboard>({});
   const [vueEnsemble, setVueEnsemble] = useState<Graphique[]>([]);
   const [chartFilters, setChartFilters] = useState<ChartFilters>(defaultChartFilters);
@@ -160,6 +161,8 @@ export default function App() {
     roles: Role[];
   }>({ activites: [], categories_transactions: [], types_activites: [], utilisateurs: [], roles: [] });
   const [offlineCount, setOfflineCount] = useState(0);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [offlineLoading, setOfflineLoading] = useState(false);
   const [email, setEmail] = useState("admin@kouemanager.local");
   const [password, setPassword] = useState("Admin@1234");
   const [montant, setMontant] = useState("");
@@ -245,6 +248,7 @@ export default function App() {
         email_contact: user.plateforme?.email_contact ?? "",
         telephone_contact: user.plateforme?.telephone_contact ?? "",
         adresse: user.plateforme?.adresse ?? "",
+        imageUri: user.plateforme?.image_url ?? "",
       });
     }
   }, [user]);
@@ -358,20 +362,23 @@ export default function App() {
   async function savePlatform() {
     if (!user?.plateforme?.id) return;
 
-    const payload = {
-      nom: platformForm.nom,
-      slug: platformForm.slug,
-      email_contact: platformForm.email_contact,
-      telephone_contact: platformForm.telephone_contact,
-      adresse: platformForm.adresse,
-      statut: user.plateforme.statut ?? "actif",
-      limite_utilisateurs: user.plateforme.limite_utilisateurs ?? 10,
-      limite_activites: user.plateforme.limite_activites ?? 25,
-    };
+    const payload = new FormData();
+    payload.append("nom", platformForm.nom);
+    payload.append("slug", platformForm.slug);
+    payload.append("email_contact", platformForm.email_contact);
+    payload.append("telephone_contact", platformForm.telephone_contact);
+    payload.append("adresse", platformForm.adresse);
+    payload.append("statut", user.plateforme.statut ?? "actif");
+    payload.append("limite_utilisateurs", String(user.plateforme.limite_utilisateurs ?? 10));
+    payload.append("limite_activites", String(user.plateforme.limite_activites ?? 25));
+    if (platformForm.imageUri) {
+      payload.append("image", { uri: platformForm.imageUri, name: "plateforme-logo.jpg", type: "image/jpeg" } as unknown as Blob);
+    }
 
     await api(`plateformes/${user.plateforme.id}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
+      method: "POST",
+      body: payload,
+      headers: { "X-HTTP-Method-Override": "PUT" },
     });
     const me = await api<{ utilisateur: User }>("moi");
     setUserState(me.utilisateur);
@@ -442,6 +449,7 @@ export default function App() {
     };
 
     try {
+      if (offlineMode) throw new Error("offline-mode");
       await api("transactions", { method: "POST", body: JSON.stringify(payload) });
       setMontant("");
       setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
@@ -450,7 +458,7 @@ export default function App() {
     } catch {
       await enqueueOperation({ path: "transactions", method: "POST", payload });
       setOfflineCount((await getQueue()).length);
-      Alert.alert("Hors ligne", "L'operation est gardee localement et sera synchronisee plus tard.");
+      Alert.alert(t("offline"), t("operationQueued"));
     }
   }
 
@@ -654,11 +662,24 @@ export default function App() {
     }
   }
 
-  async function syncOffline() {
-    await flushQueue(api);
-    setOfflineCount((await getQueue()).length);
-    await loadData();
-    await openRoute(route);
+  async function toggleOfflineMode() {
+    setOfflineLoading(true);
+    const goingOffline = !offlineMode;
+    setOfflineMode(goingOffline);
+    try {
+      if (goingOffline) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+      } else {
+        await flushQueue(api);
+        setOfflineCount((await getQueue()).length);
+        await loadData();
+        await openRoute(route);
+      }
+    } catch (error) {
+      Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
+    } finally {
+      setOfflineLoading(false);
+    }
   }
 
   async function logout() {
@@ -749,6 +770,7 @@ export default function App() {
 
   return themed(
     <SafeAreaView style={styles.screen}>
+      <OfflineLoader visible={offlineLoading} colors={colors} label={t("loadingData")} />
       <View style={styles.appContainer}>
         <View style={styles.appHeader}>
           <View style={styles.headerLeft}>
@@ -799,10 +821,10 @@ export default function App() {
               )}
               <Pressable
                 style={[styles.syncBtn, offlineCount > 0 && styles.syncBtnActive]}
-                onPress={() => { setSyncTooltip(false); void syncOffline(); }}
+                onPress={() => { setSyncTooltip(false); void toggleOfflineMode(); }}
                 onLongPress={() => setSyncTooltip(true)}
                 onPressOut={() => setSyncTooltip(false)}
-                accessibilityLabel={t("syncOffline")}
+                accessibilityLabel={offlineMode ? t("switchInline") : t("switchOffline")}
               >
                 <SyncIcon />
                 {offlineCount > 0 && (
@@ -811,6 +833,9 @@ export default function App() {
                   </View>
                 )}
               </Pressable>
+              <Text style={{ color: offlineMode ? colors.gold : colors.muted, fontSize: 9, textAlign: "center" }}>
+                {offlineMode ? t("offline") : t("inline")}
+              </Text>
             </View>
 
             <View style={{ position: "relative", zIndex: 2000 }}>
@@ -1043,7 +1068,7 @@ export default function App() {
                   <ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} />
                 </View>
               ) : (
-                <Pill key="pill" value={t(item.statut_validation)} />
+                <Pill key="pill" value={t(item.statut_validation ?? "pending")} />
               )
             ])}
           />
@@ -1436,6 +1461,19 @@ export default function App() {
                 <Field label={t("email")} value={platformForm.email_contact} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, email_contact: value }))} keyboardType="email-address" autoCapitalize="none" />
                 <Field label={t("phone")} value={platformForm.telephone_contact} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, telephone_contact: value }))} keyboardType="phone-pad" />
                 <Field label={t("address")} value={platformForm.adresse} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, adresse: value }))} />
+                <Pressable
+                  style={{ borderWidth: 1, borderStyle: "dashed", borderColor: colors.blue, borderRadius: 10, padding: 16, alignItems: "center", gap: 8, backgroundColor: colors.primaryLight }}
+                  onPress={async () => {
+                    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                    if (!permission.granted) return;
+                    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.85 });
+                    if (!result.canceled && result.assets[0]) setPlatformForm((prev) => ({ ...prev, imageUri: result.assets[0].uri }));
+                  }}
+                >
+                  {platformForm.imageUri ? <Image source={{ uri: platformForm.imageUri }} style={{ width: 76, height: 76, borderRadius: 12 }} /> : <Text style={{ color: colors.blue, fontSize: 28 }}>+</Text>}
+                  <Text style={{ color: colors.text, fontWeight: "700" }}>{t("platformLogo")}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{t("dropLogo")}</Text>
+                </Pressable>
                 <Pressable style={styles.primary} onPress={() => void savePlatform()}>
                   <Text style={styles.primaryText}>{t("save")}</Text>
                 </Pressable>
@@ -1738,13 +1776,27 @@ function SkeletonRow() {
   );
 }
 
+function OfflineLoader({ visible, colors, label }: { visible: boolean; colors: ThemeColors; label: string }) {
+  if (!visible) return null;
+  return (
+    <View style={{ position: "absolute", inset: 0, zIndex: 3000, alignItems: "center", justifyContent: "center", backgroundColor: `${colors.bg}ee` }}>
+      <View style={{ minWidth: 250, padding: 24, alignItems: "center", borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, elevation: 10 }}>
+        <Text style={{ color: colors.text, fontSize: 15, marginBottom: 16 }}>{label}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }} accessibilityLabel={label}>
+          {[0, 1, 2].map((bar) => <View key={bar} style={{ width: 54, height: 7, borderRadius: 999, backgroundColor: colors.green, transform: [{ translateY: bar === 1 ? 8 : 0 }] }} />)}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function DataTable({
   title,
   heads,
   rows,
   loading = false,
   empty = "Aucune donnée",
-  pageSize = 10,
+  pageSize = 15,
 }: {
   title?: string;
   heads: string[];
@@ -1754,12 +1806,55 @@ function DataTable({
   pageSize?: number;
 }) {
   const { styles, colors } = useAppTheme();
+  const { t } = useAppLocale();
   const [page, setPage] = useState(0);
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Record<number, string>>({});
+  const [sortCol, setSortCol] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
 
-  const rowCount = rows.length;
+  const cellText = (cell: React.ReactNode): string => {
+    if (cell === null || cell === undefined || typeof cell === "boolean") return "";
+    if (typeof cell === "string" || typeof cell === "number") return String(cell);
+    if (Array.isArray(cell)) return cell.map(cellText).join(" ");
+    if (isValidElement(cell)) {
+      const props = cell.props as { value?: React.ReactNode; children?: React.ReactNode };
+      return cellText(props.value ?? props.children);
+    }
+    return "";
+  };
+
+  const indexedRows = useMemo(() => rows.map((row, index) => ({
+    row,
+    index,
+    text: row.map(cellText),
+  })), [rows]);
+  const filterOptions = useMemo(() => heads.map((_, column) => {
+    const values = Array.from(new Set(indexedRows.map((item) => item.text[column]).filter(Boolean)));
+    return values.length > 1 && values.length <= 18 ? values.sort((a, b) => a.localeCompare(b)) : [];
+  }), [heads, indexedRows]);
+  const filteredRows = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    return indexedRows.filter((item) => {
+      const matchesSearch = !normalizedQuery || item.text.join(" ").toLocaleLowerCase().includes(normalizedQuery);
+      const matchesFilters = Object.entries(filters).every(([column, value]) => !value || item.text[Number(column)] === value);
+      return matchesSearch && matchesFilters;
+    });
+  }, [filters, indexedRows, query]);
+  const sortedRows = useMemo(() => {
+    if (sortCol === null) return filteredRows;
+    return [...filteredRows].sort((a, b) => {
+      const comparison = a.text[sortCol].localeCompare(b.text[sortCol], undefined, { numeric: true, sensitivity: "base" });
+      return (sortDir === "asc" ? comparison : -comparison) || a.index - b.index;
+    });
+  }, [filteredRows, sortCol, sortDir]);
+
+  useEffect(() => setPage(0), [query, filters, rows.length, pageSize]);
+
+  const rowCount = sortedRows.length;
   const totalPages = Math.max(1, Math.ceil(rowCount / pageSize));
   const safePage = Math.min(page, totalPages - 1);
-  const pagedRows = rows.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const pagedRows = sortedRows.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const effectiveEmpty = loading ? false : rowCount === 0;
 
   const COL_WIDTH = 130;
@@ -1778,9 +1873,49 @@ function DataTable({
   }, [loading, pulse]);
   const skelColor = colors.line ?? "#dde5ef";
 
+  const handleSort = (column: number) => {
+    if (sortCol === column) {
+      setSortDir((direction) => direction === "asc" ? "desc" : "asc");
+    } else {
+      setSortCol(column);
+      setSortDir("asc");
+    }
+    setPage(0);
+  };
+
   return (
     <View style={[styles.card, { padding: 0, paddingBottom: 0, overflow: "hidden" }]}>
       {title && <Text style={[styles.title, { padding: 16, paddingBottom: 8 }]}>{title}</Text>}
+      <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t("tableSearch")}
+          placeholderTextColor={colors.muted}
+          accessibilityLabel={t("tableSearch")}
+          style={{ minHeight: 40, borderWidth: 1, borderColor: colors.line, borderRadius: 7, paddingHorizontal: 12, color: colors.text, backgroundColor: colors.bg }}
+        />
+        {filterOptions.some((options) => options.length > 0) && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {filterOptions.map((options, column) => options.length > 0 && (
+              <View key={heads[column]} style={{ gap: 4 }}>
+                <Text style={{ color: colors.muted, fontSize: 10, textTransform: "uppercase" }}>{heads[column]}</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {["", ...options].map((value) => (
+                    <Pressable
+                      key={value || "all"}
+                      onPress={() => setFilters((current) => ({ ...current, [column]: value }))}
+                      style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: filters[column] === value ? colors.blue : colors.line, backgroundColor: filters[column] === value ? colors.primaryLight : colors.surface }}
+                    >
+                      <Text style={{ color: filters[column] === value ? colors.blue : colors.muted, fontSize: 12 }}>{value || t("all")}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </View>
       
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View style={{ flexDirection: "column", minWidth: "100%" }}>
@@ -1788,7 +1923,9 @@ function DataTable({
           <View style={{ flexDirection: "row", backgroundColor: colors.accentBg, borderBottomWidth: 1, borderBottomColor: colors.line }}>
             {heads.map((h, i) => (
               <View key={i} style={{ width: COL_WIDTH, padding: 12, justifyContent: "center" }}>
-                <Text style={{ color: colors.muted, fontSize: 11, fontWeight: "bold", textTransform: "uppercase" }}>{h}</Text>
+                <Pressable onPress={() => handleSort(i)} accessibilityRole="button" accessibilityLabel={`${h} ${t(sortDir === "asc" ? "sortAsc" : "sortDesc")}`}>
+                  <Text style={{ color: sortCol === i ? colors.blue : colors.muted, fontSize: 11, fontWeight: "bold", textTransform: "uppercase" }}>{h} {sortCol === i ? (sortDir === "asc" ? "▲" : "▼") : "⇅"}</Text>
+                </Pressable>
               </View>
             ))}
           </View>
@@ -1796,6 +1933,11 @@ function DataTable({
           {/* SKELETON */}
           {loading && (
              <Animated.View style={{ opacity: pulse }}>
+               <View accessibilityLabel={t("loadingData")} style={{ minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9 }}>
+                 {[0, 1, 2].map((bar) => (
+                   <Animated.View key={bar} style={{ width: 64, height: 7, borderRadius: 999, backgroundColor: colors.green, transform: [{ translateY: bar === 1 ? 8 : 0 }] }} />
+                 ))}
+               </View>
                {[0, 1, 2].map((r) => (
                  <View key={r} style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.line }}>
                     {heads.map((_, i) => (
@@ -1816,9 +1958,9 @@ function DataTable({
           )}
 
           {/* ROWS */}
-          {!loading && !effectiveEmpty && pagedRows.map((row, i) => (
-             <View key={i} style={{ flexDirection: "row", borderBottomWidth: i === pagedRows.length - 1 ? 0 : 1, borderBottomColor: colors.line }}>
-               {row.map((cell, j) => (
+          {!loading && !effectiveEmpty && pagedRows.map((item, i) => (
+             <View key={item.index} style={{ flexDirection: "row", borderBottomWidth: i === pagedRows.length - 1 ? 0 : 1, borderBottomColor: colors.line }}>
+               {item.row.map((cell, j) => (
                  <View key={j} style={{ width: COL_WIDTH, padding: 12, justifyContent: "center" }}>
                    {typeof cell === "string" || typeof cell === "number" ? (
                      <Text style={{ color: colors.text, fontSize: 13 }} numberOfLines={2}>{cell}</Text>
@@ -1835,7 +1977,7 @@ function DataTable({
       {/* PAGINATION */}
       {!loading && totalPages > 1 && (
          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 12, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
-            <Text style={{ color: colors.muted, fontSize: 12 }}>{rowCount} entrée(s)</Text>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{t("totalRows").replace("{{count}}", String(rowCount))}</Text>
             <View style={{ flexDirection: "row", gap: 10 }}>
                <Pressable disabled={safePage === 0} onPress={() => setPage(p => p - 1)} style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: safePage === 0 ? colors.accentBg : colors.surface, borderRadius: 6, borderWidth: 1, borderColor: colors.line }}>
                  <Text style={{ color: safePage === 0 ? colors.muted : colors.text }}>{"<"}</Text>

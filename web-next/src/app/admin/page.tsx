@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, isValidElement, useEffect, useMemo, useRef, useState } from "react";
 import { type Language, getTranslation } from "../translations";
 
 /* ─────────────────────────── Types ─────────────────────────── */
@@ -5263,6 +5263,62 @@ if (typeof document !== "undefined" && !document.getElementById(DT_STYLE_ID)) {
     }
     .koue-skel-sm  { height: 10px; width: 60%; }
     .koue-skel-xs  { height: 10px; width: 40%; }
+    @keyframes koue-zig-admin {
+      0%, 100% { transform: translateY(0); opacity: .46; }
+      50% { transform: translateY(8px); opacity: 1; }
+    }
+    .koue-dt-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid ${C.border};
+      border-bottom: 0;
+      border-radius: 12px 12px 0 0;
+      background: ${C.surface};
+    }
+    .koue-dt-search,
+    .koue-dt-filter {
+      min-height: 38px;
+      border: 1px solid ${C.border};
+      border-radius: 7px;
+      background: ${C.surface2};
+      color: ${C.text};
+      font-size: 13px;
+    }
+    .koue-dt-search {
+      width: min(320px, 100%);
+      padding: 8px 12px;
+    }
+    .koue-dt-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    .koue-dt-filter {
+      max-width: 190px;
+      padding: 8px 10px;
+    }
+    .koue-zig-loader {
+      min-height: 58px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      width: 100%;
+    }
+    .koue-zig-loader span {
+      width: clamp(48px, 12vw, 150px);
+      height: 7px;
+      border-radius: 999px;
+      background: ${C.green};
+      animation: koue-zig-admin .72s ease-in-out infinite;
+    }
+    .koue-zig-loader span:nth-child(2) { animation-delay: .12s; transform: translateY(8px); }
+    .koue-zig-loader span:nth-child(3) { animation-delay: .24s; }
     .koue-th-sort:hover { color: ${C.primaryLight} !important; }
     .koue-th-sort { cursor: pointer; user-select: none; }
     .koue-tr:hover td { background: ${C.surface2}18; }
@@ -5287,7 +5343,44 @@ if (typeof document !== "undefined" && !document.getElementById(DT_STYLE_ID)) {
   document.head.appendChild(s);
 }
 
-const PAGE_SIZE_DEFAULT = 10;
+const PAGE_SIZE_DEFAULT = 15;
+
+function getAdminDataTableLabels() {
+  const lang = typeof localStorage !== "undefined" ? localStorage.getItem("koue_lang") as Language | null : null;
+  const activeLang: Language = lang === "en" || lang === "es" || lang === "fr" ? lang : "fr";
+  return {
+    search: getTranslation(activeLang, "search"),
+    filter: getTranslation(activeLang, "filter"),
+    all: getTranslation(activeLang, "all"),
+    loading: getTranslation(activeLang, "loadingData"),
+  };
+}
+
+function normalizeTableText(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+}
+
+function compareTableText(a: string, b: string, direction: "asc" | "desc") {
+  const left = Number(a.replace(/[^\d,.-]/g, "").replace(",", "."));
+  const right = Number(b.replace(/[^\d,.-]/g, "").replace(",", "."));
+  const bothNumeric = Number.isFinite(left) && Number.isFinite(right) && /\d/.test(a) && /\d/.test(b);
+  const result = bothNumeric ? left - right : a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+  return direction === "asc" ? result : -result;
+}
+
+function adminCellText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(adminCellText).join(" ").trim();
+  if (isValidElement<{ children?: ReactNode }>(node)) return adminCellText(node.props.children);
+  return "";
+}
+
+function rowCellTexts(node: ReactNode, headCount: number) {
+  if (!isValidElement<{ children?: ReactNode }>(node)) return Array(headCount).fill("");
+  const cells = Array.isArray(node.props.children) ? node.props.children : [node.props.children];
+  return cells.slice(0, headCount).map(adminCellText);
+}
 
 function TTable({
   heads,
@@ -5309,9 +5402,9 @@ function TTable({
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
-
-  /* When loading, treat as non-empty to avoid flash of "no data" message */
-  const effectiveEmpty = loading ? false : empty;
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Record<number, string>>({});
+  const labels = getAdminDataTableLabels();
 
   /* collect data rows from children */
   const rows = Array.isArray(children)
@@ -5319,12 +5412,36 @@ function TTable({
     : children
     ? [children]
     : [];
+  const indexedRows = useMemo(() => rows.map((node, index) => ({
+    node,
+    index,
+    text: rowCellTexts(node, heads.length),
+  })), [heads.length, rows]);
+  const filterOptions = useMemo(() => heads.map((_, col) => {
+    const values = Array.from(new Set(indexedRows.map((row) => row.text[col]).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    return values.length > 1 && values.length <= 18 ? values : [];
+  }), [heads, indexedRows]);
+  const filteredRows = useMemo(() => {
+    const normalizedQuery = normalizeTableText(query);
+    return indexedRows.filter((row) => {
+      const matchesSearch = !normalizedQuery || normalizeTableText(row.text.join(" ")).includes(normalizedQuery);
+      const matchesFilters = Object.entries(filters).every(([key, value]) => !value || row.text[Number(key)] === value);
+      return matchesSearch && matchesFilters;
+    });
+  }, [filters, indexedRows, query]);
+  const sortedRows = useMemo(() => {
+    if (sortCol === null) return filteredRows;
+    return [...filteredRows].sort((a, b) => compareTableText(a.text[sortCol] ?? "", b.text[sortCol] ?? "", sortDir) || a.index - b.index);
+  }, [filteredRows, sortCol, sortDir]);
 
-  /* reset page when data changes */
-  const rowCount = rows.length;
+  useEffect(() => setPage(0), [query, filters, rows.length, pageSize]);
+
+  /* When loading, treat as non-empty to avoid flash of "no data" message */
+  const rowCount = sortedRows.length;
+  const effectiveEmpty = loading ? false : empty || rowCount === 0;
   const totalPages = Math.max(1, Math.ceil(rowCount / pageSize));
   const safePage = Math.min(page, totalPages - 1);
-  const pagedRows = rows.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const pagedRows = sortedRows.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
   const handleSort = (idx: number) => {
     if (!sortable) return;
@@ -5344,12 +5461,35 @@ function TTable({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+      <div className="koue-dt-toolbar">
+        <input
+          className="koue-dt-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={labels.search}
+          aria-label={labels.search}
+        />
+        <div className="koue-dt-filters">
+          {filterOptions.map((options, index) => options.length > 0 && (
+            <select
+              key={heads[index]}
+              className="koue-dt-filter"
+              value={filters[index] ?? ""}
+              onChange={(event) => setFilters((current) => ({ ...current, [index]: event.target.value }))}
+              aria-label={`${labels.filter} ${heads[index]}`}
+            >
+              <option value="">{labels.all} · {heads[index]}</option>
+              {options.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          ))}
+        </div>
+      </div>
       <div
         style={{
           overflowX: "auto",
           background: C.surface,
           border: `1px solid ${C.border}`,
-          borderRadius: 14,
+          borderRadius: "0 0 12px 12px",
           borderBottomLeftRadius: rowCount > pageSize ? 0 : 14,
           borderBottomRightRadius: rowCount > pageSize ? 0 : 14,
         }}
@@ -5368,7 +5508,7 @@ function TTable({
                     color: sortCol === i ? C.primaryLight : C.textDim,
                     fontSize: 11,
                     textTransform: "uppercase",
-                    letterSpacing: 1,
+                    letterSpacing: 0,
                     fontWeight: 700,
                     borderBottom: `1px solid ${C.border}`,
                     whiteSpace: "nowrap",
@@ -5383,6 +5523,13 @@ function TTable({
           <tbody>
             {/* ── Skeleton loading ── */}
             {loading && (
+              <tr>
+                <td colSpan={heads.length} style={{ padding: "16px 20px" }}>
+                  <div className="koue-zig-loader" aria-label={labels.loading}><span /><span /><span /></div>
+                </td>
+              </tr>
+            )}
+            {false && loading && (
               <>
                 {[0, 1, 2].map((skIdx) => (
                   <tr key={`sk-${skIdx}`} style={{ borderBottom: `1px solid ${C.border}20` }}>
@@ -5435,7 +5582,7 @@ function TTable({
             )}
 
             {/* ── Data rows (paginated) ── */}
-            {!loading && !effectiveEmpty && pagedRows}
+            {!loading && !effectiveEmpty && pagedRows.map((row) => row.node)}
           </tbody>
         </table>
       </div>
