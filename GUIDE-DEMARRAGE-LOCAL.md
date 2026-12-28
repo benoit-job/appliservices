@@ -1,3 +1,7 @@
+# PHRASE POUR TOUTES LES PROMPTS
+
+NB : n'oubli pas le système de couleurs, de langue, de police et du mode deconnecté
+
 # Démarrer KOUE MANAGER en local
 
 Ce dépôt contient trois applications : l’API Laravel (`api-laravel`), le web Next.js (`web-next`) et le mobile Expo (`mobile-expo`). Les commandes ci-dessous sont à lancer dans le terminal Bash intégré à VS Code, depuis la racine du dépôt.

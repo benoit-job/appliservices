@@ -1,4 +1,5 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
+import { AppText as Text } from "./GlobalTypography";
 import { BarChart, LineChart, PieChart } from "react-native-gifted-charts";
 import type { ThemeColors } from "../../themes";
 import type { Graphique } from "../types/charts";

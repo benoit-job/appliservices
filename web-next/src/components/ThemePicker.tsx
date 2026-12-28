@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { applyTheme, DEFAULT_THEME_ID, getTheme, THEME_STORAGE_KEY, themes, type ThemeId } from "../app/themes";
+import { applyFont, DEFAULT_FONT_ID, fonts, FONT_STORAGE_KEY, getFont, type FontId } from "../app/fonts";
 
 type Props = {
   t: (key: string) => string;
@@ -10,12 +11,17 @@ type Props = {
 export function ThemePicker({ t }: Props) {
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<ThemeId>(DEFAULT_THEME_ID);
+  const [fontId, setFontId] = useState<FontId>(DEFAULT_FONT_ID);
 
   useEffect(() => {
     const saved = localStorage.getItem(THEME_STORAGE_KEY) as ThemeId | null;
     const id = saved && themes.some((theme) => theme.id === saved) ? saved : DEFAULT_THEME_ID;
     setActiveId(id);
     applyTheme(id);
+    const savedFont = localStorage.getItem(FONT_STORAGE_KEY);
+    const nextFont = savedFont && fonts.some((font) => font.id === savedFont) ? savedFont as FontId : DEFAULT_FONT_ID;
+    setFontId(nextFont);
+    applyFont(nextFont);
   }, []);
 
   function selectTheme(id: ThemeId) {
@@ -24,29 +30,36 @@ export function ThemePicker({ t }: Props) {
     localStorage.setItem(THEME_STORAGE_KEY, id);
   }
 
+  function selectFont(id: FontId) {
+    setFontId(id);
+    applyFont(id);
+    localStorage.setItem(FONT_STORAGE_KEY, id);
+  }
+
   return (
     <>
       <button
         type="button"
         className="theme-picker-toggle"
         onClick={() => setOpen((value) => !value)}
-        title={t("themePicker")}
-        aria-label={t("themePicker")}
+        title={t("appearanceSettings")}
+        aria-label={t("appearanceSettings")}
         aria-expanded={open}
       >
-        <span className="theme-picker-icon" aria-hidden="true">🎨</span>
+        <span className="theme-picker-icon" aria-hidden="true">Aa</span>
       </button>
 
       <div className={`theme-picker-backdrop ${open ? "visible" : ""}`} onClick={() => setOpen(false)} aria-hidden={!open} />
 
-      <aside className={`theme-picker-panel ${open ? "open" : ""}`} aria-label={t("themePicker")}>
+      <aside className={`theme-picker-panel ${open ? "open" : ""}`} aria-label={t("appearanceSettings")}>
         <div className="theme-picker-head">
-          <h3>{t("themePicker")}</h3>
-          <p>{t("themePickerDesc")}</p>
+          <h3>{t("appearanceSettings")}</h3>
+          <p>{t("appearanceDesc")}</p>
           <button type="button" className="theme-picker-close" onClick={() => setOpen(false)} aria-label={t("cancel")}>
             ✕
           </button>
         </div>
+        <h4 className="theme-picker-section-title">{t("colorPalettes")}</h4>
         <div className="theme-picker-grid">
           {themes.map((theme) => (
             <button
@@ -68,6 +81,13 @@ export function ThemePicker({ t }: Props) {
           ))}
         </div>
         <p className="theme-picker-foot">{t("themeActive")}: {t(getTheme(activeId).nameKey)}</p>
+        <div className="theme-picker-fonts">
+          <label htmlFor="global-font-select">{t("fontPicker")}</label>
+          <select id="global-font-select" value={fontId} onChange={(event) => selectFont(event.target.value as FontId)}>
+            {fonts.map((font) => <option key={font.id} value={font.id}>{t(font.nameKey)}</option>)}
+          </select>
+          <span className="theme-picker-font-preview" style={{ fontFamily: getFont(fontId).family }}>{t("fontPreview")}</span>
+        </div>
       </aside>
     </>
   );

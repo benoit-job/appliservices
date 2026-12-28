@@ -1,18 +1,21 @@
 import { useEffect, useRef } from "react";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
-import { DEFAULT_THEME_ID, getTheme, themes, type ThemeColors, type ThemeId } from "../../themes";
+import { Animated, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { getTheme, themes, type ThemeColors, type ThemeId } from "../../themes";
+import { AppText as Text, fonts, type FontId } from "./GlobalTypography";
 
 type Props = {
   open: boolean;
   activeId: ThemeId;
   colors: ThemeColors;
+  fontId: FontId;
   t: (key: string) => string;
   onToggle: () => void;
   onClose: () => void;
   onSelect: (id: ThemeId) => void;
+  onSelectFont: (id: FontId) => void;
 };
 
-export function ThemePicker({ open, activeId, colors, t, onToggle, onClose, onSelect }: Props) {
+export function ThemePicker({ open, activeId, colors, fontId, t, onToggle, onClose, onSelect, onSelectFont }: Props) {
   const slide = useRef(new Animated.Value(320)).current;
 
   useEffect(() => {
@@ -29,43 +32,58 @@ export function ThemePicker({ open, activeId, colors, t, onToggle, onClose, onSe
   return (
     <>
       {open && <Pressable style={styles.backdrop} onPress={onClose} />}
-      <Pressable style={styles.toggle} onPress={onToggle} accessibilityLabel={t("themePicker")}>
-        <View style={styles.togglePalette}>
-          <View style={[styles.toggleDot, { backgroundColor: colors.onPrimary }]} />
-          <View style={[styles.toggleDot, { backgroundColor: colors.gold }]} />
-          <View style={[styles.toggleDot, { backgroundColor: colors.green }]} />
-        </View>
+      <Pressable style={styles.toggle} onPress={onToggle} accessibilityLabel={t("appearanceSettings")}>
+        <Text style={styles.toggleIcon}>Aa</Text>
       </Pressable>
       <Animated.View style={[styles.panel, { transform: [{ translateX: slide }] }]}>
-        <View style={styles.head}>
-          <Text style={styles.title}>{t("themePicker")}</Text>
-          <Text style={styles.desc}>{t("themePickerDesc")}</Text>
-          <Pressable style={styles.close} onPress={onClose}>
-            <Text style={styles.closeText}>x</Text>
-          </Pressable>
-        </View>
-        <View style={styles.grid}>
-          {themes.map((theme) => (
-            <Pressable
-              key={theme.id}
-              style={[styles.card, activeId === theme.id && styles.cardActive]}
-              onPress={() => onSelect(theme.id)}
-            >
-              <View style={styles.swatches}>
-                {theme.preview.map((color) => (
-                  <View key={color} style={[styles.swatch, { backgroundColor: color }]} />
-                ))}
-              </View>
-              <Text style={styles.label}>
-                {theme.emoji} {t(theme.nameKey)}
-              </Text>
-              {activeId === theme.id && <Text style={styles.check}>OK</Text>}
+        <ScrollView contentContainerStyle={styles.panelContent} showsVerticalScrollIndicator={false}>
+          <View style={styles.head}>
+            <Text style={styles.title}>{t("appearanceSettings")}</Text>
+            <Text style={styles.desc}>{t("appearanceDesc")}</Text>
+            <Pressable style={styles.close} onPress={onClose}>
+              <Text style={styles.closeText}>x</Text>
             </Pressable>
-          ))}
-        </View>
-        <Text style={styles.foot}>
-          {t("themeActive")}: {t(getTheme(activeId).nameKey)}
-        </Text>
+          </View>
+          <Text style={styles.sectionHeading}>{t("colorPalettes")}</Text>
+          <View style={styles.grid}>
+            {themes.map((theme) => (
+              <Pressable
+                key={theme.id}
+                style={[styles.card, activeId === theme.id && styles.cardActive]}
+                onPress={() => onSelect(theme.id)}
+              >
+                <View style={styles.swatches}>
+                  {theme.preview.map((color) => (
+                    <View key={color} style={[styles.swatch, { backgroundColor: color }]} />
+                  ))}
+                </View>
+                <Text style={styles.label}>
+                  {theme.emoji} {t(theme.nameKey)}
+                </Text>
+                {activeId === theme.id && <Text style={styles.check}>OK</Text>}
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.foot}>
+            {t("themeActive")}: {t(getTheme(activeId).nameKey)}
+          </Text>
+          <View style={styles.fontSection}>
+            <Text style={styles.fontHeading}>{t("fontPicker")}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.fontOptions}>
+              {fonts.map((font) => (
+                <Pressable
+                  key={font.id}
+                  style={[styles.fontOption, fontId === font.id && styles.fontOptionActive]}
+                  onPress={() => onSelectFont(font.id)}
+                >
+                  <Text style={[styles.fontLabel, font.nativeFamily ? { fontFamily: font.nativeFamily } : undefined]}>{t(font.nameKey)}</Text>
+                  {fontId === font.id && <Text style={styles.check}>✓</Text>}
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Text style={styles.fontPreview}>{t("fontPreview")}</Text>
+          </View>
+        </ScrollView>
       </Animated.View>
     </>
   );
@@ -74,7 +92,11 @@ export function ThemePicker({ open, activeId, colors, t, onToggle, onClose, onSe
 function createStyles(c: ThemeColors) {
   return StyleSheet.create({
     backdrop: {
-      ...StyleSheet.absoluteFillObject,
+      position: "absolute",
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
       backgroundColor: "rgba(0,0,0,0.35)",
       zIndex: 2000,
     },
@@ -96,16 +118,7 @@ function createStyles(c: ThemeColors) {
       shadowRadius: 8,
       elevation: 8,
     },
-    togglePalette: {
-      width: 22,
-      height: 22,
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 3,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    toggleDot: { width: 8, height: 8, borderRadius: 4 },
+    toggleIcon: { color: c.onPrimary, fontWeight: "900", fontSize: 16, letterSpacing: -1 },
     panel: {
       position: "absolute",
       right: 0,
@@ -117,23 +130,25 @@ function createStyles(c: ThemeColors) {
       borderLeftColor: c.line,
       zIndex: 2002,
       padding: 18,
-      gap: 14,
       shadowColor: "#000",
       shadowOpacity: 0.18,
       shadowRadius: 20,
       elevation: 16,
     },
     head: { gap: 4, paddingRight: 28 },
+    panelContent: { gap: 11, paddingBottom: 20 },
     title: { fontSize: 18, fontWeight: "900", color: c.text },
     desc: { color: c.muted, fontSize: 13, lineHeight: 18 },
     close: { position: "absolute", top: 0, right: 0, padding: 6 },
     closeText: { color: c.muted, fontSize: 16, fontWeight: "800" },
-    grid: { gap: 10, flex: 1 },
+    sectionHeading: { color: c.muted, fontSize: 11, fontWeight: "800", letterSpacing: 0.7, textTransform: "uppercase", marginTop: 3 },
+    grid: { gap: 7 },
     card: {
       flexDirection: "row",
       alignItems: "center",
       gap: 10,
-      padding: 12,
+      paddingVertical: 9,
+      paddingHorizontal: 11,
       borderRadius: 10,
       borderWidth: 1.5,
       borderColor: c.line,
@@ -145,5 +160,12 @@ function createStyles(c: ThemeColors) {
     label: { flex: 1, color: c.text, fontWeight: "700", fontSize: 13 },
     check: { color: c.blue, fontWeight: "900", fontSize: 12 },
     foot: { color: c.muted, fontSize: 12, fontWeight: "700" },
+    fontSection: { gap: 8, borderTopWidth: 1, borderTopColor: c.line, paddingTop: 12 },
+    fontHeading: { color: c.text, fontSize: 14, fontWeight: "800" },
+    fontOptions: { gap: 7, paddingRight: 4 },
+    fontOption: { minHeight: 38, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, borderWidth: 1, borderColor: c.line, borderRadius: 9, backgroundColor: c.bg },
+    fontOptionActive: { borderColor: c.blue, backgroundColor: c.primaryLight },
+    fontLabel: { color: c.text, fontSize: 13, fontWeight: "600" },
+    fontPreview: { color: c.muted, fontSize: 12 },
   });
 }

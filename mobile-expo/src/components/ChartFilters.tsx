@@ -1,4 +1,5 @@
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { AppText as Text, AppTextInput as TextInput } from "./GlobalTypography";
 import type { ThemeColors } from "../../themes";
 import type { ActiviteRef, ChartFilters } from "../types/charts";
 import { TYPES_GRAPHIQUES } from "../types/charts";

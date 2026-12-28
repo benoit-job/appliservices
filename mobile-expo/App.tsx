@@ -7,8 +7,6 @@ import {
   SafeAreaView,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -18,6 +16,7 @@ import { api, clearToken, getToken, login, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
 import { ChartGrid } from "./src/components/ChartPanel";
 import { ThemePicker } from "./src/components/ThemePicker";
+import { AppText as Text, AppTextInput as TextInput, DEFAULT_FONT_ID, FONT_STORAGE_KEY, fonts, GlobalTypography, type FontId } from "./src/components/GlobalTypography";
 import { enqueueOperation, flushQueue, getQueue } from "./src/storage/offlineQueue";
 import { ChartFilters, defaultChartFilters, filtersToQuery, Graphique } from "./src/types/charts";
 import { createAppStyles, type AppStyles } from "./createAppStyles";
@@ -125,6 +124,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const t = (key: Parameters<typeof getTranslation>[1]) => getTranslation(lang, key);
   const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME_ID);
+  const [fontId, setFontId] = useState<FontId>(DEFAULT_FONT_ID);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const activeTheme = useMemo(() => getTheme(themeId), [themeId]);
   const colors = activeTheme.colors;
@@ -229,9 +229,11 @@ export default function App() {
   const [searchPermission, setSearchPermission] = useState("");
   const [searchUser, setSearchUser] = useState("");
   const themed = (node: React.ReactNode) => (
-    <AppThemeContext.Provider value={{ styles, colors }}>
-      <AppLocaleContext.Provider value={{ lang, t }}>{node}</AppLocaleContext.Provider>
-    </AppThemeContext.Provider>
+    <GlobalTypography fontId={fontId}>
+      <AppThemeContext.Provider value={{ styles, colors }}>
+        <AppLocaleContext.Provider value={{ lang, t }}>{node}</AppLocaleContext.Provider>
+      </AppThemeContext.Provider>
+    </GlobalTypography>
   );
 
   useEffect(() => {
@@ -262,6 +264,8 @@ export default function App() {
     if (savedLang === "fr" || savedLang === "en" || savedLang === "es") setLang(savedLang);
     const savedTheme = await AsyncStorage.getItem(THEME_STORAGE_KEY);
     if (savedTheme) setThemeId(getTheme(savedTheme).id);
+    const savedFont = await AsyncStorage.getItem(FONT_STORAGE_KEY);
+    if (savedFont && fonts.some((font) => font.id === savedFont)) setFontId(savedFont as FontId);
     const savedToken = await getToken();
     if (savedToken) {
       try {
@@ -285,6 +289,11 @@ export default function App() {
   function changeTheme(nextTheme: ThemeId) {
     setThemeId(nextTheme);
     void AsyncStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+  }
+
+  function changeFont(nextFont: FontId) {
+    setFontId(nextFont);
+    void AsyncStorage.setItem(FONT_STORAGE_KEY, nextFont);
   }
 
   function routeLabelKey(currentRoute: RouteKey) {
@@ -759,10 +768,12 @@ export default function App() {
           open={themePickerOpen}
           activeId={themeId}
           colors={colors}
+          fontId={fontId}
           t={t}
           onToggle={() => setThemePickerOpen((value) => !value)}
           onClose={() => setThemePickerOpen(false)}
           onSelect={changeTheme}
+          onSelectFont={changeFont}
         />
       </SafeAreaView>
     );
@@ -930,10 +941,12 @@ export default function App() {
           open={themePickerOpen}
           activeId={themeId}
           colors={colors}
+          fontId={fontId}
           t={t}
           onToggle={() => setThemePickerOpen((value) => !value)}
           onClose={() => setThemePickerOpen(false)}
           onSelect={changeTheme}
+          onSelectFont={changeFont}
         />
         {toast && (
           <View style={styles.toast} pointerEvents="none">

@@ -2,6 +2,7 @@
 
 import { FormEvent, ReactNode, isValidElement, useEffect, useMemo, useRef, useState } from "react";
 import { type Language, getTranslation } from "../translations";
+import { applyFont, DEFAULT_FONT_ID, fonts, FONT_STORAGE_KEY } from "../fonts";
 
 /* ─────────────────────────── Types ─────────────────────────── */
 type Plateforme = {
@@ -329,6 +330,8 @@ export default function AdminPage() {
     }
     const savedLang = localStorage.getItem("koue_lang") as Language | null;
     if (savedLang) setLang(savedLang);
+    const savedFont = localStorage.getItem(FONT_STORAGE_KEY);
+    applyFont(savedFont && fonts.some((font) => font.id === savedFont) ? savedFont : DEFAULT_FONT_ID);
   }, []);
 
   useEffect(() => {
@@ -937,7 +940,7 @@ export default function AdminPage() {
           alignItems: "center",
           justifyContent: "center",
           background: `radial-gradient(ellipse at 20% 50%, rgba(29,106,229,0.15) 0%, transparent 60%), radial-gradient(ellipse at 80% 20%, rgba(57,213,213,0.1) 0%, transparent 50%), ${C.bg}`,
-          fontFamily: "'Inter','Segoe UI',sans-serif",
+          fontFamily: "var(--app-font)",
           position: "relative",
           overflow: "hidden",
         }}
@@ -1182,7 +1185,7 @@ export default function AdminPage() {
         display: "flex",
         minHeight: "100vh",
         background: C.bg,
-        fontFamily: "'Inter','Segoe UI',Arial,sans-serif",
+        fontFamily: "var(--app-font)",
         color: C.text,
       }}
     >
