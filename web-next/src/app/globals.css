@@ -438,6 +438,11 @@ button {
   padding: 10px 12px;
 }
 
+.login-submit { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.login-button-spinner { width: 22px; height: 22px; flex: 0 0 22px; border: 3px solid rgba(255,255,255,.38); border-top-color: #fff; border-right-color: #fff; border-radius: 50%; animation: loginButtonSpin .72s linear infinite; }
+@keyframes loginButtonSpin { to { transform: rotate(360deg); } }
+.login-submit:disabled { opacity: .72; cursor: wait; }
+
 .form {
   display: grid;
   gap: 14px;

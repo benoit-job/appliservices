@@ -1,6 +1,7 @@
 import { ComponentProps, createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  ActivityIndicator,
   Animated,
   Image,
   Pressable,
@@ -193,6 +194,7 @@ export default function App() {
   const [offlineLoading, setOfflineLoading] = useState(false);
   const [email, setEmail] = useState("admin@kouemanager.local");
   const [password, setPassword] = useState("Admin@1234");
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [montant, setMontant] = useState("");
   const [activiteDraft, setActiviteDraft] = useState({
     type_activite_id: "",
@@ -336,13 +338,20 @@ export default function App() {
   }
 
   async function handleLogin() {
+    if (loginSubmitting) return;
+    const startedAt = Date.now();
+    setLoginSubmitting(true);
     try {
       const response = await login(email, password);
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
       await setToken(response.jeton);
       setUserState(response.utilisateur);
       await loadData();
     } catch (error) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
       Alert.alert("Connexion impossible", error instanceof Error ? error.message : "Erreur inconnue");
+    } finally {
+      setLoginSubmitting(false);
     }
   }
 
@@ -818,8 +827,11 @@ export default function App() {
                 </Pressable>
               </View>
             </View>
-            <Pressable style={styles.loginPrimary} onPress={handleLogin}>
-              <Text style={styles.primaryText}>{t("signIn")}</Text>
+            <Pressable style={styles.loginPrimary} onPress={handleLogin} disabled={loginSubmitting} accessibilityState={{ busy: loginSubmitting, disabled: loginSubmitting }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 }}>
+                {loginSubmitting && <ActivityIndicator size="small" color={colors.onPrimary} />}
+                <Text style={styles.primaryText}>{loginSubmitting ? t("loginLoading") : t("signIn")}</Text>
+              </View>
             </Pressable>
             <Text style={styles.loginOfflineNote}>{t("offlineReady")}</Text>
           </View>

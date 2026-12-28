@@ -61,6 +61,7 @@ export default function Home() {
   const [offlineMode, setOfflineMode] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [refs, setRefs] = useState<References>({ types_activites: [], categories_transactions: [], activites: [], utilisateurs: [], roles: [] });
   const [dashboard, setDashboard] = useState<{ resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] }>({});
   const [vueEnsemble, setVueEnsemble] = useState<Graphique[]>([]);
@@ -226,24 +227,29 @@ export default function Home() {
 
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (loginSubmitting) return;
     setError("");
     const data = Object.fromEntries(new FormData(event.currentTarget));
+    const startedAt = Date.now();
+    setLoginSubmitting(true);
     try {
-      await runLoader(async () => {
-        const response = await fetch("/api/v1/connexion", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ ...data, nom_appareil: "web-next" }),
-        });
-        const json = await response.json();
-        if (!response.ok || json.statut === "erreur") throw new Error(json.message ?? "Connexion impossible");
-        localStorage.setItem("koue_token", json.jeton);
-        localStorage.setItem("koue_user", JSON.stringify(json.utilisateur));
-        setToken(json.jeton);
-        setUser(json.utilisateur);
+      const response = await fetch("/api/v1/connexion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ ...data, nom_appareil: "web-next" }),
       });
+      const json = await response.json();
+      if (!response.ok || json.statut === "erreur") throw new Error(json.message ?? "Connexion impossible");
+      await new Promise((resolve) => window.setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
+      localStorage.setItem("koue_token", json.jeton);
+      localStorage.setItem("koue_user", JSON.stringify(json.utilisateur));
+      setToken(json.jeton);
+      setUser(json.utilisateur);
     } catch (err) {
+      await new Promise((resolve) => window.setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
       setError(err instanceof Error ? err.message : "Connexion impossible");
+    } finally {
+      setLoginSubmitting(false);
     }
   }
 
@@ -630,7 +636,10 @@ export default function Home() {
                 <input name="mot_de_passe" type={showLoginPassword ? "text" : "password"} defaultValue="Admin@1234" autoComplete="current-password" required />
                 <button type="button" className="password-toggle" onClick={() => setShowLoginPassword(!showLoginPassword)} aria-label={t(showLoginPassword ? "hidePassword" : "showPassword")}>{showLoginPassword ? "🙈" : "👁️"}</button>
               </label>
-              <button className="btn primary login-submit" type="submit">{t("signIn")}</button>
+              <button className="btn primary login-submit" type="submit" disabled={loginSubmitting} aria-busy={loginSubmitting}>
+                {loginSubmitting && <span className="login-button-spinner" aria-hidden="true" />}
+                <span>{loginSubmitting ? t("loginLoading") : t("signIn")}</span>
+              </button>
               <div className="login-footnote"><span>Sanctum</span></div>
               <p className="login-offline-note">{t("offlineReady")}</p>
             </form>
