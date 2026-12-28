@@ -6,9 +6,14 @@
     "orientation": "portrait",
     "scheme": "kouemanager",
     "userInterfaceStyle": "light",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "extra": {
-      "apiUrl": "http://192.168.1.80:8020/api/v1"
-    }
+      "apiUrl": "http://192.168.1.66:8020/api/v1"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }

@@ -4,8 +4,8 @@ import * as SecureStore from "expo-secure-store";
 const TOKEN_KEY = "koue_manager_token";
 
 const resolveApiBaseUrl = () => {
-  const configuredUrl = (Constants.expoConfig?.extra?.apiUrl as string | undefined) ??
-    (process.env.EXPO_PUBLIC_API_URL as string | undefined);
+  const configuredUrl = (process.env.EXPO_PUBLIC_API_URL as string | undefined) ??
+    (Constants.expoConfig?.extra?.apiUrl as string | undefined);
 
   if (configuredUrl) return configuredUrl;
 
