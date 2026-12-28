@@ -118,7 +118,6 @@ export default function App() {
   const [usersMenuOpen, setUsersMenuOpen] = useState(false);
   
   const [lang, setLang] = useState<Language>("fr");
-  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifPopupOpen, setNotifPopupOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -283,7 +282,6 @@ export default function App() {
   function changeLanguage(nextLang: Language) {
     setLang(nextLang);
     void AsyncStorage.setItem("koue_lang", nextLang);
-    setLangMenuOpen(false);
   }
 
   function changeTheme(nextTheme: ThemeId) {
@@ -738,7 +736,8 @@ export default function App() {
 
           <View style={styles.loginCard}>
             <View>
-              <Text style={styles.loginCardTitle}>{t("secureAccess")}</Text>
+              <Text style={styles.loginCardKicker}>{t("secureAccess")}</Text>
+            <Text style={styles.loginCardTitle}>{t("loginHeading")}</Text>
               <Text style={styles.loginCardText}>{t("loginHelp")}</Text>
             </View>
             <View style={styles.inputGroup}>
@@ -749,7 +748,7 @@ export default function App() {
               <Text style={styles.inputLabel}>{t("password")}</Text>
               <View style={{ position: "relative", flexDirection: "row", alignItems: "center" }}>
                 <TextInput style={[styles.loginInput, { flex: 1 }]} value={password} onChangeText={setPassword} secureTextEntry={!showLoginPassword} />
-                <Pressable onPress={() => setShowLoginPassword(!showLoginPassword)} style={{ position: "absolute", right: 12, padding: 8 }}>
+                <Pressable onPress={() => setShowLoginPassword(!showLoginPassword)} style={{ position: "absolute", right: 12, padding: 8 }} accessibilityLabel={t(showLoginPassword ? "hidePassword" : "showPassword")}>
                   <Text style={{ fontSize: 18 }}>{showLoginPassword ? "🙈" : "👁️"}</Text>
                 </Pressable>
               </View>
@@ -759,9 +758,9 @@ export default function App() {
             </Pressable>
             <View style={styles.loginBadges}>
               <Text style={styles.loginBadge}>Sanctum</Text>
-              <Text style={styles.loginBadge}>{t("offline")}</Text>
-              <Text style={styles.loginBadge}>JSON</Text>
+              <Text style={styles.loginBadge}>JSON API</Text>
             </View>
+            <Text style={styles.loginOfflineNote}>{t("offlineReady")}</Text>
           </View>
         </ScrollView>
         <ThemePicker
@@ -769,11 +768,13 @@ export default function App() {
           activeId={themeId}
           colors={colors}
           fontId={fontId}
+          lang={lang}
           t={t}
           onToggle={() => setThemePickerOpen((value) => !value)}
           onClose={() => setThemePickerOpen(false)}
           onSelect={changeTheme}
           onSelectFont={changeFont}
+          onLanguageChange={changeLanguage}
         />
       </SafeAreaView>
     );
@@ -798,20 +799,6 @@ export default function App() {
             </View>
           </View>
           <View style={styles.headerActions}>
-            
-            <View style={{ position: "relative" }}>
-              <Pressable style={styles.logout} onPress={() => setLangMenuOpen(!langMenuOpen)}>
-                <Text style={{ fontSize: 16 }}>{lang === "fr" ? "🇫🇷" : lang === "en" ? "🇬🇧" : "🇪🇸"}</Text>
-              </Pressable>
-              {langMenuOpen && (
-                <View style={{ position: "absolute", top: 35, right: 0, width: 112, backgroundColor: colors.navy, borderRadius: 8, padding: 8, zIndex: 1000, borderWidth: 1, borderColor: colors.line }}>
-                  <Pressable onPress={() => changeLanguage("fr")}><Text style={{ color: colors.onPrimary, padding: 4 }}>FR Francais</Text></Pressable>
-                  <Pressable onPress={() => changeLanguage("en")}><Text style={{ color: colors.onPrimary, padding: 4 }}>EN English</Text></Pressable>
-                  <Pressable onPress={() => changeLanguage("es")}><Text style={{ color: colors.onPrimary, padding: 4 }}>ES Espanol</Text></Pressable>
-                </View>
-              )}
-            </View>
-
             <View style={{ position: "relative" }}>
               <Pressable style={styles.logout} onPress={() => setNotifPopupOpen(!notifPopupOpen)}>
                 <Text style={{ fontSize: 16 }}>🔔</Text>
@@ -942,11 +929,13 @@ export default function App() {
           activeId={themeId}
           colors={colors}
           fontId={fontId}
+          lang={lang}
           t={t}
           onToggle={() => setThemePickerOpen((value) => !value)}
           onClose={() => setThemePickerOpen(false)}
           onSelect={changeTheme}
           onSelectFont={changeFont}
+          onLanguageChange={changeLanguage}
         />
         {toast && (
           <View style={styles.toast} pointerEvents="none">

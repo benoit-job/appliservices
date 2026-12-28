@@ -1,22 +1,33 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Animated, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { getTheme, themes, type ThemeColors, type ThemeId } from "../../themes";
 import { AppText as Text, fonts, type FontId } from "./GlobalTypography";
+import { LanguageFlag } from "./LanguageFlag";
+import type { Language } from "../../translations";
 
 type Props = {
   open: boolean;
   activeId: ThemeId;
   colors: ThemeColors;
   fontId: FontId;
+  lang: Language;
   t: (key: string) => string;
   onToggle: () => void;
   onClose: () => void;
   onSelect: (id: ThemeId) => void;
   onSelectFont: (id: FontId) => void;
+  onLanguageChange: (language: Language) => void;
 };
 
-export function ThemePicker({ open, activeId, colors, fontId, t, onToggle, onClose, onSelect, onSelectFont }: Props) {
+const languageOptions: { id: Language; name: string }[] = [
+  { id: "fr", name: "Français" },
+  { id: "en", name: "English" },
+  { id: "es", name: "Español" },
+];
+
+export function ThemePicker({ open, activeId, colors, fontId, lang, t, onToggle, onClose, onSelect, onSelectFont, onLanguageChange }: Props) {
   const slide = useRef(new Animated.Value(320)).current;
+  const [languageOpen, setLanguageOpen] = useState(false);
 
   useEffect(() => {
     Animated.spring(slide, {
@@ -35,6 +46,34 @@ export function ThemePicker({ open, activeId, colors, fontId, t, onToggle, onClo
       <Pressable style={styles.toggle} onPress={onToggle} accessibilityLabel={t("appearanceSettings")}>
         <Text style={styles.toggleIcon}>Aa</Text>
       </Pressable>
+      <Pressable
+        style={styles.languageToggle}
+        onPress={() => setLanguageOpen((value) => !value)}
+        accessibilityLabel={t("language")}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: languageOpen }}
+      >
+        <LanguageFlag language={lang} />
+      </Pressable>
+      {languageOpen && (
+        <View style={styles.languageMenu} accessibilityRole="menu" accessibilityLabel={t("language")}>
+          {languageOptions.map((option) => (
+            <Pressable
+              key={option.id}
+              style={[styles.languageOption, lang === option.id && styles.languageOptionActive]}
+              onPress={() => {
+                onLanguageChange(option.id);
+                setLanguageOpen(false);
+              }}
+              accessibilityRole="menuitem"
+              accessibilityLabel={option.name}
+              accessibilityState={{ selected: lang === option.id }}
+            >
+              <LanguageFlag language={option.id} />
+            </Pressable>
+          ))}
+        </View>
+      )}
       <Animated.View style={[styles.panel, { transform: [{ translateX: slide }] }]}>
         <ScrollView contentContainerStyle={styles.panelContent} showsVerticalScrollIndicator={false}>
           <View style={styles.head}>
@@ -118,6 +157,38 @@ function createStyles(c: ThemeColors) {
       shadowRadius: 8,
       elevation: 8,
     },
+    languageToggle: {
+      position: "absolute",
+      right: 0,
+      top: "50%",
+      marginTop: -68,
+      width: 44,
+      height: 38,
+      borderTopLeftRadius: 11,
+      borderBottomLeftRadius: 11,
+      backgroundColor: c.blue,
+      alignItems: "center",
+      justifyContent: "center",
+      zIndex: 2003,
+      elevation: 9,
+    },
+    languageMenu: {
+      position: "absolute",
+      right: 50,
+      top: "50%",
+      marginTop: -68,
+      flexDirection: "row",
+      gap: 5,
+      padding: 5,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: c.line,
+      backgroundColor: c.surface,
+      zIndex: 2004,
+      elevation: 10,
+    },
+    languageOption: { width: 34, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: "transparent" },
+    languageOptionActive: { borderColor: c.blue, backgroundColor: c.primaryLight },
     toggleIcon: { color: c.onPrimary, fontWeight: "900", fontSize: 16, letterSpacing: -1 },
     panel: {
       position: "absolute",

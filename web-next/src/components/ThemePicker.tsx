@@ -3,13 +3,23 @@
 import { useEffect, useState } from "react";
 import { applyTheme, DEFAULT_THEME_ID, getTheme, THEME_STORAGE_KEY, themes, type ThemeId } from "../app/themes";
 import { applyFont, DEFAULT_FONT_ID, fonts, FONT_STORAGE_KEY, getFont, type FontId } from "../app/fonts";
+import type { Language } from "../app/translations";
 
 type Props = {
   t: (key: string) => string;
+  lang: Language;
+  onLanguageChange: (language: Language) => void;
 };
 
-export function ThemePicker({ t }: Props) {
+const languageOptions: { id: Language; flag: string; name: string }[] = [
+  { id: "fr", flag: "/flags/fr.svg", name: "Français" },
+  { id: "en", flag: "/flags/gb.svg", name: "English" },
+  { id: "es", flag: "/flags/es.svg", name: "Español" },
+];
+
+export function ThemePicker({ t, lang, onLanguageChange }: Props) {
   const [open, setOpen] = useState(false);
+  const [languageOpen, setLanguageOpen] = useState(false);
   const [activeId, setActiveId] = useState<ThemeId>(DEFAULT_THEME_ID);
   const [fontId, setFontId] = useState<FontId>(DEFAULT_FONT_ID);
 
@@ -48,6 +58,37 @@ export function ThemePicker({ t }: Props) {
       >
         <span className="theme-picker-icon" aria-hidden="true">Aa</span>
       </button>
+
+      <button
+        type="button"
+        className="language-picker-toggle"
+        onClick={() => setLanguageOpen((value) => !value)}
+        title={t("language")}
+        aria-label={t("language")}
+        aria-expanded={languageOpen}
+      >
+        <img src={languageOptions.find((option) => option.id === lang)?.flag} alt="" />
+      </button>
+      {languageOpen && (
+        <div className="language-picker-menu" role="group" aria-label={t("language")}>
+          {languageOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={lang === option.id ? "active" : ""}
+              onClick={() => {
+                onLanguageChange(option.id);
+                setLanguageOpen(false);
+              }}
+              aria-label={option.name}
+              aria-pressed={lang === option.id}
+              title={option.name}
+            >
+              <img src={option.flag} alt="" />
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className={`theme-picker-backdrop ${open ? "visible" : ""}`} onClick={() => setOpen(false)} aria-hidden={!open} />
 

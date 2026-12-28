@@ -84,7 +84,6 @@ export default function Home() {
   const [showUserPassword, setShowUserPassword] = useState(false);
   
   const [lang, setLang] = useState<Language>("fr");
-  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [usersMenuOpen, setUsersMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifPopupOpen, setNotifPopupOpen] = useState(false);
@@ -246,6 +245,11 @@ export default function Home() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Connexion impossible");
     }
+  }
+
+  function changeLanguage(nextLang: Language) {
+    setLang(nextLang);
+    localStorage.setItem("koue_lang", nextLang);
   }
 
   async function logout() {
@@ -574,42 +578,38 @@ export default function Home() {
               <img src="/logo-koue.svg" alt="KOUECONSOLIDATED" />
             </div>
             <div className="login-copy">
-              <span className="login-kicker">Groupe multi-activités</span>
+              <span className="login-kicker">{t("loginKicker")}</span>
               <h1>KOUE MANAGER</h1>
-              <p>Un poste de contrôle clair pour suivre les motos, l’élevage, les versements, les dépenses et l’inventaire depuis le même compte.</p>
-            </div>
-            <div className="login-metrics" aria-label="Aperçu des modules">
-              <div><strong>4</strong><span>activités prêtes</span></div>
-              <div><strong>API</strong><span>web et mobile</span></div>
-              <div><strong>100%</strong><span>JSON sécurisé</span></div>
+              <p>{t("loginSubtitle")}</p>
             </div>
           </section>
           <section className="login-panel">
             <div className="login-card-head">
-              <span className="secure-pill">Accès sécurisé</span>
-              <h2>Connexion</h2>
-              <p>Entrez dans votre espace de gestion KOUECONSOLIDATED.</p>
+              <span className="secure-pill">{t("secureAccess")}</span>
+              <h2>{t("loginHeading")}</h2>
+              <p>{t("loginHelp")}</p>
             </div>
             <form className="form login-form" onSubmit={login}>
               {error && <div className="alert">{error}</div>}
               <label>
-                Adresse email
+                {t("emailAddress")}
                 <input name="identifiant" type="email" defaultValue="admin@kouemanager.local" autoComplete="email" required />
               </label>
               <label style={{ position: "relative" }}>
-                Mot de passe
+                {t("password")}
                 <input name="mot_de_passe" type={showLoginPassword ? "text" : "password"} defaultValue="Admin@1234" autoComplete="current-password" required />
-                <button type="button" className="password-toggle" onClick={() => setShowLoginPassword(!showLoginPassword)} aria-label={showLoginPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}>{showLoginPassword ? "🙈" : "👁️"}</button>
+                <button type="button" className="password-toggle" onClick={() => setShowLoginPassword(!showLoginPassword)} aria-label={t(showLoginPassword ? "hidePassword" : "showPassword")}>{showLoginPassword ? "🙈" : "👁️"}</button>
               </label>
-              <button className="btn primary login-submit" type="submit">Se connecter</button>
+              <button className="btn primary login-submit" type="submit">{t("signIn")}</button>
               <div className="login-footnote">
-                <span>Laravel Sanctum</span>
-                <span>Synchronisation web/mobile</span>
+                <span>Sanctum</span>
+                <span>JSON API</span>
               </div>
+              <p className="login-offline-note">{t("offlineReady")}</p>
             </form>
           </section>
         </main>
-        <ThemePicker t={t} />
+        <ThemePicker t={t} lang={lang} onLanguageChange={changeLanguage} />
       </>
     );
   }
@@ -674,17 +674,6 @@ export default function Home() {
               </button>
               
               <div style={{ position: "relative" }}>
-                <span className="flag" onClick={() => setLangMenuOpen(!langMenuOpen)} style={{ cursor: "pointer", fontSize: 18 }}>{lang === "fr" ? "🇫🇷" : lang === "en" ? "🇬🇧" : "🇪🇸"}</span>
-                {langMenuOpen && (
-                  <div className="dropdown-menu" style={{ position: "absolute", top: 35, right: 0, width: 120, background: "#1c2128", border: "1px solid #30363d", borderRadius: 8, padding: 8, zIndex: 1000, display: "flex", flexDirection: "column", gap: 5 }}>
-                    <button className="btn secondary" onClick={() => { setLang("fr"); localStorage.setItem("koue_lang", "fr"); setLangMenuOpen(false); }}>🇫🇷 Français</button>
-                    <button className="btn secondary" onClick={() => { setLang("en"); localStorage.setItem("koue_lang", "en"); setLangMenuOpen(false); }}>🇬🇧 English</button>
-                    <button className="btn secondary" onClick={() => { setLang("es"); localStorage.setItem("koue_lang", "es"); setLangMenuOpen(false); }}>🇪🇸 Español</button>
-                  </div>
-                )}
-              </div>
-              
-              <div style={{ position: "relative" }}>
                 <button className="badge-dot red" type="button" onClick={() => setNotifPopupOpen(!notifPopupOpen)} title="Notifications">{notifications.filter((item) => !item.lu).length}</button>
                 {notifPopupOpen && (
                   <div className="dropdown-menu" style={{ position: "absolute", top: 35, right: 0, width: 300, background: "#1c2128", border: "1px solid #30363d", borderRadius: 8, padding: 15, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10, boxShadow: "0 10px 25px rgba(0,0,0,0.5)" }}>
@@ -716,7 +705,7 @@ export default function Home() {
           <section className="content">{renderRoute()}</section>
         </section>
       </main>
-      <ThemePicker t={t} />
+      <ThemePicker t={t} lang={lang} onLanguageChange={changeLanguage} />
       {toast && <div className="confirm-toast" role="status">{toast}</div>}
     </>
   );
