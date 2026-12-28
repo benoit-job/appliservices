@@ -131,6 +131,8 @@ function LoginWatermark({ color }: { color: string }) {
 export default function App() {
   const [ready, setReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingOverlayVisible, setLoadingOverlayVisible] = useState(false);
+  const [loadingProgress, setLoadingProgress] = useState(0);
   const [user, setUserState] = useState<User | null>(null);
   const [route, setRoute] = useState<RouteKey>("tableau-bord");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -158,6 +160,19 @@ export default function App() {
     motion.start();
     return () => motion.stop();
   }, [loginMotion, user]);
+
+  useEffect(() => {
+    if (refreshing) {
+      setLoadingOverlayVisible(true);
+      setLoadingProgress(0);
+      const timer = setInterval(() => setLoadingProgress((value) => Math.min(95, value + 5)), 80);
+      return () => clearInterval(timer);
+    }
+    if (!loadingOverlayVisible) return;
+    setLoadingProgress(100);
+    const timer = setTimeout(() => setLoadingOverlayVisible(false), 240);
+    return () => clearTimeout(timer);
+  }, [loadingOverlayVisible, refreshing]);
 
   const [editingProfile, setEditingProfile] = useState(false);
   const [editingPlatform, setEditingPlatform] = useState(false);
@@ -860,7 +875,7 @@ export default function App() {
       <View style={styles.appContainer}>
         <View style={styles.appHeader}>
           <View style={styles.headerLeft}>
-            <Pressable style={styles.menuToggle} onPress={() => setMenuOpen((value) => !value)} accessibilityLabel={t("openMenu")}>
+            <Pressable style={styles.menuToggle} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setMenuOpen((value) => !value); }} accessibilityLabel={t("openMenu")}>
               <View style={styles.menuBar} />
               <View style={styles.menuBar} />
               <View style={styles.menuBar} />
@@ -874,7 +889,7 @@ export default function App() {
           </View>
           <View style={styles.headerActions}>
             <View style={{ position: "relative" }}>
-              <Pressable style={styles.logout} onPress={() => setNotifPopupOpen(!notifPopupOpen)}>
+              <Pressable style={styles.logout} onPress={() => { setUserMenuOpen(false); setNotifPopupOpen((value) => !value); }}>
                 <Text style={{ fontSize: 16 }}>🔔</Text>
               </Pressable>
               {notifPopupOpen && (
@@ -893,7 +908,7 @@ export default function App() {
               )}
               <Pressable
                 style={[styles.syncBtn, offlineCount > 0 && styles.syncBtnActive]}
-                onPress={() => { setSyncTooltip(false); void toggleOfflineMode(); }}
+                onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setSyncTooltip(false); void toggleOfflineMode(); }}
                 onLongPress={() => setSyncTooltip(true)}
                 onPressOut={() => setSyncTooltip(false)}
                 accessibilityLabel={offlineMode ? t("switchInline") : t("switchOffline")}
@@ -911,7 +926,7 @@ export default function App() {
             </View>
 
             <View style={{ position: "relative", zIndex: 2000 }}>
-              <Pressable style={styles.logout} onPress={() => setUserMenuOpen(!userMenuOpen)} accessibilityLabel={t("myAccount")}>
+              <Pressable style={styles.logout} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen((value) => !value); }} accessibilityLabel={t("myAccount")}>
                 <Text style={{ fontSize: 20, lineHeight: 22, textAlign: "center" }}>👤</Text>
               </Pressable>
               {userMenuOpen && (
@@ -927,6 +942,8 @@ export default function App() {
             </View>
           </View>
         </View>
+
+        {(notifPopupOpen || userMenuOpen) && <Pressable style={styles.headerPopoverBackdrop} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); }} accessibilityLabel={t("close")} />}
 
         {menuOpen && (
           <View style={[StyleSheet.absoluteFill, { zIndex: 999 }]}>
@@ -995,7 +1012,6 @@ export default function App() {
         )}
 
         <ScrollView contentContainerStyle={styles.content}>
-        {refreshing && <Splash compact />}
         {renderRoute()}
         </ScrollView>
         <ThemePicker
@@ -1005,7 +1021,7 @@ export default function App() {
           fontId={fontId}
           lang={lang}
           t={t}
-          onToggle={() => setThemePickerOpen((value) => !value)}
+          onToggle={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setThemePickerOpen((value) => !value); }}
           onClose={() => setThemePickerOpen(false)}
           onSelect={changeTheme}
           onSelectFont={changeFont}
@@ -1014,6 +1030,20 @@ export default function App() {
         {toast && (
           <View style={styles.toast} pointerEvents="none">
             <Text style={styles.toastText}>{toast}</Text>
+          </View>
+        )}
+        {loadingOverlayVisible && (
+          <View style={styles.globalLoadingOverlay} pointerEvents="auto">
+            <View style={styles.globalLoadingCard}>
+              <KoueSpinner compact />
+              <View style={{ width: "100%", height: 28, marginTop: 5 }}>
+                <Svg width="100%" height="28" viewBox="0 0 320 28" preserveAspectRatio="none" accessibilityLabel={`${loadingProgress}%`}>
+                  <Path d="M4 22 L20 6 L36 22 L52 6 L68 22 L84 6 L100 22 L116 6 L132 22 L148 6 L164 22 L180 6 L196 22 L212 6 L228 22 L244 6 L260 22 L276 6 L292 22 L308 6 L316 14" fill="none" stroke={colors.line} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+                  <Path d="M4 22 L20 6 L36 22 L52 6 L68 22 L84 6 L100 22 L116 6 L132 22 L148 6 L164 22 L180 6 L196 22 L212 6 L228 22 L244 6 L260 22 L276 6 L292 22 L308 6 L316 14" fill="none" stroke={colors.blue} strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={[loadingProgress * 6, 600]} />
+                </Svg>
+              </View>
+              <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800", marginTop: 1 }}>{loadingProgress}%</Text>
+            </View>
           </View>
         )}
       </View>

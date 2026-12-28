@@ -6,8 +6,13 @@ export function createAppStyles(c: ThemeColors) {
     screen: { flex: 1, backgroundColor: c.bg },
     loginScreen: { flex: 1, backgroundColor: c.loginBg, overflow: "hidden" },
     appContainer: { flex: 1, position: "relative" },
+    globalLoadingOverlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 4000, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
+    globalLoadingCard: { width: "84%", maxWidth: 310, alignItems: "center", gap: 5, paddingHorizontal: 18, paddingVertical: 15, borderRadius: 18, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, shadowColor: "#000", shadowOpacity: 0.1, shadowRadius: 18, elevation: 5 },
     content: { padding: 16, gap: 14, paddingBottom: 28 },
     appHeader: {
+      position: "relative",
+      zIndex: 1100,
+      elevation: 1100,
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
@@ -20,6 +25,7 @@ export function createAppStyles(c: ThemeColors) {
       borderBottomColor: c.line,
     },
     headerLeft: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12 },
+    headerPopoverBackdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 1000, backgroundColor: "transparent" },
     headerActions: { flexDirection: "row", alignItems: "center", gap: 8, position: "relative" },
     logout: {
       width: 32,

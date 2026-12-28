@@ -58,32 +58,28 @@ button {
   pointer-events: auto;
 }
 
-.loader-bg {
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(110deg, rgba(7, 87, 166, 0.82), rgba(11, 33, 68, 0.66)),
-    url("/logo-koue.svg") center / min(760px, 92vw) no-repeat,
-    #0b2144;
-  filter: blur(6px);
-  transform: scale(1.03);
-}
-
 .loader-inner {
   position: relative;
   display: grid;
   justify-items: center;
-  gap: 12px;
-  width: min(360px, 88vw);
-  color: white;
+  gap: 9px;
+  width: min(300px, 84vw);
+  padding: 18px 20px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: 0 14px 42px rgba(15, 23, 42, .12);
+  backdrop-filter: blur(8px);
+  color: var(--text);
   text-align: center;
+  text-shadow: 0 1px 3px color-mix(in srgb, var(--surface) 85%, transparent);
 }
 
 .orbit {
   position: relative;
-  width: 244px;
-  height: 244px;
-  border: 9px solid var(--gold);
+  width: 136px;
+  height: 136px;
+  border: 7px solid var(--gold);
   border-top-color: transparent;
   border-radius: 50%;
   animation: spin 1.16s linear infinite;
@@ -93,8 +89,8 @@ button {
 .orbit::after {
   content: "";
   position: absolute;
-  inset: 56px;
-  border: 6px solid rgba(74, 60, 215, 0.9);
+  inset: 30px;
+  border: 4px solid var(--blue);
   border-right-color: transparent;
   border-radius: 50%;
   animation: spinReverse 1.8s linear infinite;
@@ -102,7 +98,7 @@ button {
 
 .orbit>div {
   position: absolute;
-  inset: 72px;
+  inset: 38px;
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -112,7 +108,7 @@ button {
 }
 
 .orbit img {
-  width: 118px;
+  width: 54px;
   max-width: none;
 }
 
@@ -120,35 +116,35 @@ button {
   position: absolute;
   width: 0;
   height: 0;
-  border-top: 17px solid transparent;
-  border-bottom: 17px solid transparent;
-  border-left: 34px solid var(--gold);
+  border-top: 10px solid transparent;
+  border-bottom: 10px solid transparent;
+  border-left: 20px solid var(--gold);
   filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.25));
 }
 
 .orbit span:nth-child(1) {
-  left: 32px;
-  top: 26px;
+  left: 16px;
+  top: 14px;
   transform: rotate(138deg);
 }
 
 .orbit span:nth-child(2) {
-  left: 18px;
-  bottom: 42px;
+  left: 9px;
+  bottom: 22px;
   transform: rotate(14deg);
 }
 
 .orbit span:nth-child(3) {
-  right: 10px;
-  top: 114px;
+  right: 5px;
+  top: 62px;
 }
 
 .loader-inner strong {
-  font-size: 28px;
+  font-size: 20px;
 }
 
 .loader-inner small {
-  color: rgba(255, 255, 255, 0.84);
+  color: var(--muted);
 }
 
 .loader-inner em {
@@ -158,18 +154,26 @@ button {
 
 .progress {
   width: 100%;
-  height: 10px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
+  height: 24px;
+  overflow: visible;
 }
 
-.progress i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--gold), #fff, #39d98a);
-  transition: width 0.12s ease;
+.progress svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.progress-track,
+.progress-zigzag-fill { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 4; }
+.progress-track { stroke: color-mix(in srgb, var(--muted) 35%, transparent); }
+.progress-zigzag-fill { stroke: var(--blue); transition: stroke-dasharray .12s ease; }
+.orbit { box-shadow: 0 12px 30px rgba(0,0,0,.12); }
+.orbit>div { box-shadow: 0 0 0 1px var(--line); }
+.orbit::after { border-color: var(--blue); border-right-color: transparent; }
+.orbit span { filter: none; }
+.orbit span { border-left-color: var(--gold); }
+.orbit>div { background: var(--surface); }
+.orbit img { width: 76px; }
+.loader-inner em { color: var(--blue); }
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit, .orbit::after, .orbit>div { animation-duration: 3s; }
 }
 
 @keyframes spin {

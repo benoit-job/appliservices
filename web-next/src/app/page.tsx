@@ -1,6 +1,6 @@
 "use client";
 
-import { CSSProperties, FormEvent, ReactNode, isValidElement, useEffect, useMemo, useState } from "react";
+import { CSSProperties, FormEvent, ReactNode, isValidElement, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
 import { type Language, getTranslation } from "./translations";
 import { ChartGrid } from "../components/ChartPanel";
@@ -88,6 +88,8 @@ export default function Home() {
   const [usersMenuOpen, setUsersMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifPopupOpen, setNotifPopupOpen] = useState(false);
+  const notifPopoverRef = useRef<HTMLDivElement>(null);
+  const userPopoverRef = useRef<HTMLDivElement>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -567,6 +569,17 @@ export default function Home() {
       queueMicrotask(() => setChartFiltersDraft(chartFilters));
     }
   }, [chartFilters, route, token]);
+
+  useEffect(() => {
+    if (!notifPopupOpen && !userMenuOpen) return;
+    function closeOutside(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!notifPopoverRef.current?.contains(target)) setNotifPopupOpen(false);
+      if (!userPopoverRef.current?.contains(target)) setUserMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [notifPopupOpen, userMenuOpen]);
   async function genererEcheances() {
     await api("echeances-versements/generer", { method: "POST", body: "{}" });
     await chargerRoute("versements");
@@ -710,8 +723,8 @@ export default function Home() {
                 {offlineMode ? "↯" : "⇄"}
               </button>
               
-              <div style={{ position: "relative" }}>
-                <button className="badge-dot red" type="button" onClick={() => setNotifPopupOpen(!notifPopupOpen)} title="Notifications">{notifications.filter((item) => !item.lu).length}</button>
+              <div ref={notifPopoverRef} style={{ position: "relative" }}>
+                <button className="badge-dot red" type="button" onClick={() => { setUserMenuOpen(false); setNotifPopupOpen((value) => !value); }} title="Notifications">{notifications.filter((item) => !item.lu).length}</button>
                 {notifPopupOpen && (
                   <div className="dropdown-menu" style={{ position: "absolute", top: 35, right: 0, width: 300, background: "#1c2128", border: "1px solid #30363d", borderRadius: 8, padding: 15, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10, boxShadow: "0 10px 25px rgba(0,0,0,0.5)" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -726,8 +739,8 @@ export default function Home() {
                 )}
               </div>
 
-              <div style={{ position: "relative" }}>
-                <button className="icon-button" type="button" onClick={() => setUserMenuOpen(!userMenuOpen)} title={t("myAccount")}>
+              <div ref={userPopoverRef} style={{ position: "relative" }}>
+                <button className="icon-button" type="button" onClick={() => { setNotifPopupOpen(false); setUserMenuOpen((value) => !value); }} title={t("myAccount")}>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: "block" }}><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
                 </button>
                 {userMenuOpen && (
@@ -1297,7 +1310,8 @@ export default function Home() {
 }
 
 function Loader({ visible, progress }: { visible: boolean; progress: number }) {
-  return <div className={`loader ${visible ? "visible" : ""}`}><div className="loader-bg" /><div className="loader-inner"><div className="orbit"><span /><span /><span /><div><img src="/logo-koue.svg" alt="" /></div></div><strong>KOUE MANAGER</strong><small>Chargement...</small><div className="progress"><i style={{ width: `${progress}%` }} /></div><em>{progress}%</em></div></div>;
+  const zigzag = "M4 20 L20 5 L36 20 L52 5 L68 20 L84 5 L100 20 L116 5 L132 20 L148 5 L164 20 L180 5 L196 20 L212 5 L228 20 L244 5 L260 20 L276 5 L292 20 L308 5 L316 12";
+  return <div className={`loader ${visible ? "visible" : ""}`}><div className="loader-inner"><div className="orbit"><span /><span /><span /><div><img src="/logo-koue.svg" alt="" /></div></div><strong>KOUE MANAGER</strong><small>Chargement...</small><div className="progress"><svg viewBox="0 0 320 26" preserveAspectRatio="none" aria-label={`Chargement ${progress}%`}><path className="progress-track" d={zigzag} /><path className="progress-zigzag-fill" d={zigzag} pathLength="100" style={{ strokeDasharray: `${progress} 100` }} /></svg></div><em>{progress}%</em></div></div>;
 }
 
 function PageTitle({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
