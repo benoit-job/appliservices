@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
+import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
 import { api, clearToken, getToken, login, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
@@ -109,6 +110,23 @@ const paymentOptions = [
   { id: "autre", nom: "Autre" },
 ];
 
+function ZigzagMark({ color, size = 34, opacity = 1 }: { color: string; size?: number; opacity?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 40 40" opacity={opacity}>
+      <Path d="M7 8h14L11 19h15L14 31h19" fill="none" stroke={color} strokeWidth={4} strokeLinecap="square" strokeLinejoin="bevel" />
+    </Svg>
+  );
+}
+
+function LoginWatermark({ color }: { color: string }) {
+  const d = Array.from({ length: 32 }, (_, index) => {
+    const x = (index % 4) * 105 + 12;
+    const y = Math.floor(index / 4) * 105 + 14;
+    return `M${x} ${y}h38l-26 28h42l-29 28h50`;
+  }).join(" ");
+  return <Svg width="100%" height="100%" viewBox="0 0 420 840" preserveAspectRatio="xMidYMid slice"><Path d={d} fill="none" stroke={color} strokeOpacity={0.12} strokeWidth={3} strokeLinejoin="bevel" /></Svg>;
+}
+
 export default function App() {
   const [ready, setReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -125,9 +143,20 @@ export default function App() {
   const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME_ID);
   const [fontId, setFontId] = useState<FontId>(DEFAULT_FONT_ID);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const loginMotion = useRef(new Animated.Value(0)).current;
   const activeTheme = useMemo(() => getTheme(themeId), [themeId]);
   const colors = activeTheme.colors;
   const styles = useMemo(() => createAppStyles(colors), [colors]);
+
+  useEffect(() => {
+    if (user) return;
+    const motion = Animated.loop(Animated.sequence([
+      Animated.timing(loginMotion, { toValue: 1, duration: 10000, useNativeDriver: true }),
+      Animated.timing(loginMotion, { toValue: 0, duration: 10000, useNativeDriver: true }),
+    ]));
+    motion.start();
+    return () => motion.stop();
+  }, [loginMotion, user]);
 
   const [editingProfile, setEditingProfile] = useState(false);
   const [editingPlatform, setEditingPlatform] = useState(false);
@@ -722,21 +751,57 @@ export default function App() {
   if (!user) {
     return themed(
       <SafeAreaView style={styles.loginScreen}>
-        <View style={styles.loginCircleOne} />
-        <View style={styles.loginCircleTwo} />
-        <ScrollView contentContainerStyle={styles.loginContent}>
+        <Animated.View pointerEvents="none" style={[styles.loginAnimatedBackdrop, { transform: [{ translateX: loginMotion.interpolate({ inputRange: [0, 1], outputRange: [-24, 24] }) }, { translateY: loginMotion.interpolate({ inputRange: [0, 1], outputRange: [18, -18] }) }, { scale: loginMotion.interpolate({ inputRange: [0, 1], outputRange: [1.02, 1.12] }) }, { rotate: loginMotion.interpolate({ inputRange: [0, 1], outputRange: ["-2deg", "2deg"] }) }] }]}>
+          <Svg width="100%" height="100%" viewBox="0 0 600 1000" preserveAspectRatio="xMidYMid slice">
+            <Defs>
+              <LinearGradient id="login-gradient" x1="0%" y1="100%" x2="100%" y2="0%"><Stop offset="0%" stopColor={colors.loginBg} /><Stop offset="52%" stopColor={colors.blue} /><Stop offset="100%" stopColor={colors.navy} /></LinearGradient>
+              <LinearGradient id="login-glow-gold" x1="0%" y1="0%" x2="100%" y2="100%"><Stop offset="0%" stopColor={colors.gold} stopOpacity="0.4" /><Stop offset="100%" stopColor={colors.gold} stopOpacity="0" /></LinearGradient>
+              <LinearGradient id="login-glow-green" x1="100%" y1="0%" x2="0%" y2="100%"><Stop offset="0%" stopColor={colors.green} stopOpacity="0.32" /><Stop offset="100%" stopColor={colors.green} stopOpacity="0" /></LinearGradient>
+            </Defs>
+            <Rect width="600" height="1000" fill="url(#login-gradient)" />
+            <Ellipse cx="100" cy="170" rx="310" ry="300" fill="url(#login-glow-gold)" />
+            <Ellipse cx="530" cy="850" rx="340" ry="360" fill="url(#login-glow-green)" />
+          </Svg>
+        </Animated.View>
+        <View pointerEvents="none" style={styles.loginWatermark}><LoginWatermark color={colors.onPrimary} /></View>
+        <View style={styles.loginContent}>
           <View style={styles.mobileHero}>
-            <View style={styles.mobileLogo}>
-              <Text style={styles.mobileLogoText}>KC</Text>
+            <View style={styles.loginBrandRow}>
+              <View style={styles.mobileLogo}>
+                <ZigzagMark color={colors.blue} size={35} />
+              </View>
+              <View style={styles.loginBrandCopy}>
+                <Text style={styles.loginBrandName}>KOUE MANAGER</Text>
+                <Text style={styles.loginBrandCompany}>KOUECONSOLIDATED</Text>
+              </View>
             </View>
             <Text style={styles.mobileKicker}>{t("loginKicker")}</Text>
-            <Text style={styles.mobileTitle}>KOUE MANAGER</Text>
+            <Text style={styles.mobileTitle}>{t("loginWelcome")}</Text>
             <Text style={styles.mobileSubtitle}>{t("loginSubtitle")}</Text>
+            <View style={styles.loginFeatureGrid}>
+              <View style={styles.loginFeatureCard}>
+                <Text style={styles.loginFeatureIcon}>◈</Text>
+                <Text style={styles.loginFeatureTitle}>{t("loginFeatureActivities")}</Text>
+              </View>
+              <View style={styles.loginFeatureCard}>
+                <Text style={styles.loginFeatureIcon}>↗</Text>
+                <Text style={styles.loginFeatureTitle}>{t("loginFeatureFinance")}</Text>
+              </View>
+              <View style={styles.loginFeatureCard}>
+                <Text style={styles.loginFeatureIcon}>⇄</Text>
+                <Text style={styles.loginFeatureTitle}>{t("loginFeatureOffline")}</Text>
+              </View>
+            </View>
           </View>
 
           <View style={styles.loginCard}>
             <View>
               <Text style={styles.loginCardKicker}>{t("secureAccess")}</Text>
+              <View style={styles.loginTrustPoints}>
+                <Text style={styles.loginTrustItem}><Text style={styles.loginTrustCheck}>✓ </Text>{t("loginTrustProtected")}</Text>
+                <Text style={styles.loginTrustItem}><Text style={styles.loginTrustCheck}>⌁ </Text>{t("loginTrustAccount")}</Text>
+                <Text style={styles.loginTrustItem}><Text style={styles.loginTrustCheck}>↻ </Text>{t("loginTrustOffline")}</Text>
+              </View>
             <Text style={styles.loginCardTitle}>{t("loginHeading")}</Text>
               <Text style={styles.loginCardText}>{t("loginHelp")}</Text>
             </View>
@@ -756,14 +821,11 @@ export default function App() {
             <Pressable style={styles.loginPrimary} onPress={handleLogin}>
               <Text style={styles.primaryText}>{t("signIn")}</Text>
             </Pressable>
-            <View style={styles.loginBadges}>
-              <Text style={styles.loginBadge}>Sanctum</Text>
-              <Text style={styles.loginBadge}>JSON API</Text>
-            </View>
             <Text style={styles.loginOfflineNote}>{t("offlineReady")}</Text>
           </View>
-        </ScrollView>
+        </View>
         <ThemePicker
+          loginMode
           open={themePickerOpen}
           activeId={themeId}
           colors={colors}

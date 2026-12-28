@@ -573,20 +573,50 @@ export default function Home() {
       <>
         <Loader visible={loading} progress={progress} />
         <main className="login-screen">
-          <section className="login-hero">
-            <div className="login-brand-mark">
-              <img src="/logo-koue.svg" alt="KOUECONSOLIDATED" />
-            </div>
-            <div className="login-copy">
-              <span className="login-kicker">{t("loginKicker")}</span>
-              <h1>KOUE MANAGER</h1>
-              <p>{t("loginSubtitle")}</p>
-            </div>
-          </section>
-          <section className="login-panel">
+          <svg className="login-watermark" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <defs><pattern id="login-zigzag-pattern" width="240" height="150" patternUnits="userSpaceOnUse"><path d="M28 30h72L52 75h78L66 120h98" /></pattern></defs>
+            <rect width="100%" height="100%" fill="url(#login-zigzag-pattern)" />
+          </svg>
+          <div className="login-layout">
+            <section className="login-hero">
+              <div className="login-brand-row">
+                <div className="login-brand-mark" aria-label="KOUECONSOLIDATED">
+                  <svg viewBox="0 0 40 40" role="img" aria-hidden="true"><path d="M7 9h13L10 20h14L13 31h17" /></svg>
+                </div>
+                <div className="login-brand-copy">
+                  <strong>KOUE MANAGER</strong>
+                  <span>KOUECONSOLIDATED</span>
+                </div>
+              </div>
+              <div className="login-copy">
+                <span className="login-kicker">{t("loginKicker")}</span>
+                <h1>{t("loginWelcome")}</h1>
+                <p>{t("loginSubtitle")}</p>
+              </div>
+              <div className="login-feature-grid" aria-label={t("loginKicker")}>
+                <article>
+                  <span aria-hidden="true">◈</span>
+                  <div><strong>{t("loginFeatureActivities")}</strong><small>{t("loginFeatureActivitiesDesc")}</small></div>
+                </article>
+                <article>
+                  <span aria-hidden="true">↗</span>
+                  <div><strong>{t("loginFeatureFinance")}</strong><small>{t("loginFeatureFinanceDesc")}</small></div>
+                </article>
+                <article>
+                  <span aria-hidden="true">⇄</span>
+                  <div><strong>{t("loginFeatureOffline")}</strong><small>{t("loginFeatureOfflineDesc")}</small></div>
+                </article>
+              </div>
+            </section>
+            <section className="login-panel" aria-labelledby="login-heading">
             <div className="login-card-head">
               <span className="secure-pill">{t("secureAccess")}</span>
-              <h2>{t("loginHeading")}</h2>
+              <div className="login-trust-points">
+                <span><i aria-hidden="true">✓</i>{t("loginTrustProtected")}</span>
+                <span><i aria-hidden="true">⌁</i>{t("loginTrustAccount")}</span>
+                <span><i aria-hidden="true">↻</i>{t("loginTrustOffline")}</span>
+              </div>
+              <h2 id="login-heading">{t("loginHeading")}</h2>
               <p>{t("loginHelp")}</p>
             </div>
             <form className="form login-form" onSubmit={login}>
@@ -595,21 +625,19 @@ export default function Home() {
                 {t("emailAddress")}
                 <input name="identifiant" type="email" defaultValue="admin@kouemanager.local" autoComplete="email" required />
               </label>
-              <label style={{ position: "relative" }}>
+              <label className="login-password-field">
                 {t("password")}
                 <input name="mot_de_passe" type={showLoginPassword ? "text" : "password"} defaultValue="Admin@1234" autoComplete="current-password" required />
                 <button type="button" className="password-toggle" onClick={() => setShowLoginPassword(!showLoginPassword)} aria-label={t(showLoginPassword ? "hidePassword" : "showPassword")}>{showLoginPassword ? "🙈" : "👁️"}</button>
               </label>
               <button className="btn primary login-submit" type="submit">{t("signIn")}</button>
-              <div className="login-footnote">
-                <span>Sanctum</span>
-                <span>JSON API</span>
-              </div>
+              <div className="login-footnote"><span>Sanctum</span></div>
               <p className="login-offline-note">{t("offlineReady")}</p>
             </form>
-          </section>
+            </section>
+          </div>
         </main>
-        <ThemePicker t={t} lang={lang} onLanguageChange={changeLanguage} />
+        <ThemePicker t={t} lang={lang} onLanguageChange={changeLanguage} loginMode />
       </>
     );
   }

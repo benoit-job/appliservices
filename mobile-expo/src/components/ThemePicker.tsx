@@ -3,9 +3,11 @@ import { Animated, Pressable, ScrollView, StyleSheet, View } from "react-native"
 import { getTheme, themes, type ThemeColors, type ThemeId } from "../../themes";
 import { AppText as Text, fonts, type FontId } from "./GlobalTypography";
 import { LanguageFlag } from "./LanguageFlag";
+import Svg, { Circle, Path } from "react-native-svg";
 import type { Language } from "../../translations";
 
 type Props = {
+  loginMode?: boolean;
   open: boolean;
   activeId: ThemeId;
   colors: ThemeColors;
@@ -25,7 +27,7 @@ const languageOptions: { id: Language; name: string }[] = [
   { id: "es", name: "Español" },
 ];
 
-export function ThemePicker({ open, activeId, colors, fontId, lang, t, onToggle, onClose, onSelect, onSelectFont, onLanguageChange }: Props) {
+export function ThemePicker({ loginMode = false, open, activeId, colors, fontId, lang, t, onToggle, onClose, onSelect, onSelectFont, onLanguageChange }: Props) {
   const slide = useRef(new Animated.Value(320)).current;
   const [languageOpen, setLanguageOpen] = useState(false);
 
@@ -43,20 +45,28 @@ export function ThemePicker({ open, activeId, colors, fontId, lang, t, onToggle,
   return (
     <>
       {open && <Pressable style={styles.backdrop} onPress={onClose} />}
-      <Pressable style={styles.toggle} onPress={onToggle} accessibilityLabel={t("appearanceSettings")}>
-        <Text style={styles.toggleIcon}>Aa</Text>
+      <Pressable style={[styles.toggle, loginMode && styles.loginToggle]} onPress={onToggle} accessibilityLabel={t("appearanceSettings")}>
+        <Svg width={22} height={22} viewBox="0 0 24 24" accessibilityLabel={t("appearanceSettings")}>
+          <Path d="M4 6h16M4 12h16M4 18h16" stroke={colors.onPrimary} strokeWidth={1.8} strokeLinecap="round" />
+          <Circle cx={9} cy={6} r={2} fill={colors.blue} stroke={colors.onPrimary} strokeWidth={1.5} />
+          <Circle cx={15} cy={12} r={2} fill={colors.blue} stroke={colors.onPrimary} strokeWidth={1.5} />
+          <Circle cx={8} cy={18} r={2} fill={colors.blue} stroke={colors.onPrimary} strokeWidth={1.5} />
+        </Svg>
       </Pressable>
       <Pressable
-        style={styles.languageToggle}
+        style={[styles.languageToggle, loginMode && styles.loginLanguageToggle]}
         onPress={() => setLanguageOpen((value) => !value)}
         accessibilityLabel={t("language")}
         accessibilityRole="button"
         accessibilityState={{ expanded: languageOpen }}
       >
-        <LanguageFlag language={lang} />
+        <Svg width={22} height={22} viewBox="0 0 24 24" accessibilityLabel={t("language")}>
+          <Circle cx={12} cy={12} r={9} fill="none" stroke={colors.onPrimary} strokeWidth={1.7} />
+          <Path d="M3 12h18M12 3c2.5 2.5 3.6 5.5 3.6 9s-1.1 6.5-3.6 9c-2.5-2.5-3.6-5.5-3.6-9S9.5 5.5 12 3Z" fill="none" stroke={colors.onPrimary} strokeWidth={1.7} strokeLinecap="round" />
+        </Svg>
       </Pressable>
       {languageOpen && (
-        <View style={styles.languageMenu} accessibilityRole="menu" accessibilityLabel={t("language")}>
+        <View style={[styles.languageMenu, loginMode && styles.loginLanguageMenu]} accessibilityRole="menu" accessibilityLabel={t("language")}>
           {languageOptions.map((option) => (
             <Pressable
               key={option.id}
@@ -157,6 +167,7 @@ function createStyles(c: ThemeColors) {
       shadowRadius: 8,
       elevation: 8,
     },
+    loginToggle: { top: "50%", right: 10, marginTop: 4, width: 42, height: 40, borderRadius: 11, backgroundColor: "rgba(5,24,52,0.68)", borderWidth: 1, borderColor: "rgba(255,255,255,0.24)", shadowOpacity: 0 },
     languageToggle: {
       position: "absolute",
       right: 0,
@@ -172,6 +183,7 @@ function createStyles(c: ThemeColors) {
       zIndex: 2003,
       elevation: 9,
     },
+    loginLanguageToggle: { top: "50%", right: 10, marginTop: -44, width: 42, height: 40, borderRadius: 11, backgroundColor: "rgba(5,24,52,0.68)", borderWidth: 1, borderColor: "rgba(255,255,255,0.24)", elevation: 5 },
     languageMenu: {
       position: "absolute",
       right: 50,
@@ -187,6 +199,7 @@ function createStyles(c: ThemeColors) {
       zIndex: 2004,
       elevation: 10,
     },
+    loginLanguageMenu: { top: "50%", right: 58, marginTop: -44 },
     languageOption: { width: 34, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: "transparent" },
     languageOptionActive: { borderColor: c.blue, backgroundColor: c.primaryLight },
     toggleIcon: { color: c.onPrimary, fontWeight: "900", fontSize: 16, letterSpacing: -1 },

@@ -9,6 +9,7 @@ type Props = {
   t: (key: string) => string;
   lang: Language;
   onLanguageChange: (language: Language) => void;
+  loginMode?: boolean;
 };
 
 const languageOptions: { id: Language; flag: string; name: string }[] = [
@@ -17,7 +18,7 @@ const languageOptions: { id: Language; flag: string; name: string }[] = [
   { id: "es", flag: "/flags/es.svg", name: "Español" },
 ];
 
-export function ThemePicker({ t, lang, onLanguageChange }: Props) {
+export function ThemePicker({ t, lang, onLanguageChange, loginMode = false }: Props) {
   const [open, setOpen] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
   const [activeId, setActiveId] = useState<ThemeId>(DEFAULT_THEME_ID);
@@ -50,27 +51,27 @@ export function ThemePicker({ t, lang, onLanguageChange }: Props) {
     <>
       <button
         type="button"
-        className="theme-picker-toggle"
+        className={`theme-picker-toggle${loginMode ? " login-mode" : ""}`}
         onClick={() => setOpen((value) => !value)}
         title={t("appearanceSettings")}
         aria-label={t("appearanceSettings")}
         aria-expanded={open}
       >
-        <span className="theme-picker-icon" aria-hidden="true">Aa</span>
+        <svg className="theme-picker-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="9" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="8" cy="18" r="2" /></svg>
       </button>
 
       <button
         type="button"
-        className="language-picker-toggle"
+        className={`language-picker-toggle${loginMode ? " login-mode" : ""}`}
         onClick={() => setLanguageOpen((value) => !value)}
         title={t("language")}
         aria-label={t("language")}
         aria-expanded={languageOpen}
       >
-        <img src={languageOptions.find((option) => option.id === lang)?.flag} alt="" />
+        <svg className="language-globe-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 3.6 5.5 3.6 9s-1.1 6.5-3.6 9c-2.5-2.5-3.6-5.5-3.6-9S9.5 5.5 12 3Z" /></svg>
       </button>
       {languageOpen && (
-        <div className="language-picker-menu" role="group" aria-label={t("language")}>
+        <div className={`language-picker-menu${loginMode ? " login-mode" : ""}`} role="group" aria-label={t("language")}>
           {languageOptions.map((option) => (
             <button
               key={option.id}
@@ -90,9 +91,9 @@ export function ThemePicker({ t, lang, onLanguageChange }: Props) {
         </div>
       )}
 
-      <div className={`theme-picker-backdrop ${open ? "visible" : ""}`} onClick={() => setOpen(false)} aria-hidden={!open} />
+      <div className={`theme-picker-backdrop ${open ? "visible" : ""}${loginMode ? " login-mode" : ""}`} onClick={() => setOpen(false)} aria-hidden={!open} />
 
-      <aside className={`theme-picker-panel ${open ? "open" : ""}`} aria-label={t("appearanceSettings")}>
+      <aside className={`theme-picker-panel ${open ? "open" : ""}${loginMode ? " login-mode" : ""}`} aria-label={t("appearanceSettings")}>
         <div className="theme-picker-head">
           <h3>{t("appearanceSettings")}</h3>
           <p>{t("appearanceDesc")}</p>
