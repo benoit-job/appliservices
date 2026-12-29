@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('koue:generer-echeances')->dailyAt('06:00')->withoutOverlapping();
 Schedule::command('koue:actualiser-alertes')->hourly()->withoutOverlapping();
+Schedule::command('koue:generer-rapport-mensuel')->monthlyOn(1, '06:30')->withoutOverlapping();

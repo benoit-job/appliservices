@@ -8,7 +8,7 @@ class InstantaneRapport extends Model
 {
     protected $table = 'instantanes_rapports';
 
-    protected $fillable = ['periode_debut', 'periode_fin', 'donnees', 'genere_par'];
+    protected $fillable = ['plateforme_id', 'periode_debut', 'periode_fin', 'donnees', 'genere_par'];
 
     protected $casts = [
         'periode_debut' => 'date',

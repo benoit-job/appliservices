@@ -9,16 +9,35 @@ use Illuminate\Http\Request;
 
 class RapportController extends ApiController
 {
+    public function instantanes(Request $request): JsonResponse
+    {
+        $query = InstantaneRapport::query();
+        if ($request->user() && ! $request->user()->est_compte_entreprise) {
+            if ($request->user()->plateforme_id) {
+                $query->where('plateforme_id', $request->user()->plateforme_id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        } elseif ($request->filled('plateforme_id')) {
+            $query->where('plateforme_id', $request->integer('plateforme_id'));
+        }
+
+        return $this->ok(['donnees' => $query->latest('periode_debut')->latest('id')->paginate($request->integer('par_page', 25))]);
+    }
+
     public function bilan(Request $request): JsonResponse
     {
         $donnees = $request->validate([
             'debut' => ['nullable', 'date'],
             'fin' => ['nullable', 'date', 'after_or_equal:debut'],
+            'plateforme_id' => ['nullable', 'integer', 'exists:plateformes,id'],
         ]);
 
         $debut = $donnees['debut'] ?? now()->startOfMonth()->toDateString();
         $fin = $donnees['fin'] ?? now()->endOfMonth()->toDateString();
-        $activites = Activite::with('typeActivite:id,nom')
+        $activites = Activite::query()
+            ->when(array_key_exists('plateforme_id', $donnees), fn ($query) => $query->where('plateforme_id', $donnees['plateforme_id']))
+            ->with('typeActivite:id,nom')
             ->withSum(['transactions as revenus' => fn ($q) => $q->where('type', 'revenu')->whereBetween('date_transaction', [$debut, $fin])->where('statut_validation', 'valide')], 'montant')
             ->withSum(['transactions as decaissements' => fn ($q) => $q->where('type', 'decaissement')->whereBetween('date_transaction', [$debut, $fin])->where('statut_validation', 'valide')], 'montant')
             ->orderBy('nom')
@@ -56,9 +75,14 @@ class RapportController extends ApiController
     public function figer(Request $request): JsonResponse
     {
         $rapport = $this->bilan($request)->getData(true)['donnees'];
+        $utilisateur = $request->user();
+        $plateformeId = $utilisateur && ! $utilisateur->est_compte_entreprise
+            ? $utilisateur->plateforme_id
+            : $request->input('plateforme_id');
         $instantane = InstantaneRapport::create([
             'periode_debut' => $rapport['periode']['debut'],
             'periode_fin' => $rapport['periode']['fin'],
+            'plateforme_id' => $plateformeId,
             'donnees' => $rapport,
             'genere_par' => $request->user()->id,
         ]);

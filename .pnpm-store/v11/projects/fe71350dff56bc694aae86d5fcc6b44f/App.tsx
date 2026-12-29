@@ -13,6 +13,9 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
+import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
+import * as FileSystem from "expo-file-system/legacy";
 import { MultiSelect } from "react-native-element-dropdown";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
@@ -40,6 +43,7 @@ type NotificationItem = { id: number; titre: string; message: string; type_notif
 type AuditLog = { id: number; action: string; entite: string; entite_id?: number; created_at?: string; utilisateur?: { nom: string; email: string } };
 type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
 type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
+type RapportInstantane = { id: number; plateforme_id?: number | null; periode_debut: string; periode_fin: string; donnees: Rapport; genere_par?: number | null };
 type Parametre = { cle: string; valeur: string; description?: string };
 type Dashboard = { resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] };
 
@@ -199,6 +203,7 @@ export default function App() {
   const [echeances, setEcheances] = useState<Echeance[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
   const [rapport, setRapport] = useState<Rapport | null>(null);
+  const [rapportsArchives, setRapportsArchives] = useState<RapportInstantane[]>([]);
   const [utilisateurs, setUtilisateurs] = useState<User[]>([]);
   const [typesActivites, setTypesActivites] = useState<TypeActivite[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -500,7 +505,14 @@ export default function App() {
       }
       if (nextRoute === "depenses") setTransactions((await api<{ donnees: { data: Transaction[] } }>("transactions?type=decaissement")).donnees.data);
       if (nextRoute === "inventaire") setArticles((await api<{ donnees: { data: Article[] } }>("inventaire")).donnees.data);
-      if (nextRoute === "rapports") setRapport((await api<{ donnees: Rapport }>("rapports/bilan")).donnees);
+      if (nextRoute === "rapports") {
+        const [bilan, archives] = await Promise.all([
+          api<{ donnees: Rapport }>("rapports/bilan"),
+          api<{ donnees: { data: RapportInstantane[] } }>("rapports/instantanes"),
+        ]);
+        setRapport(bilan.donnees);
+        setRapportsArchives(archives.donnees.data);
+      }
       if (nextRoute === "types-activites") setTypesActivites((await api<{ donnees: TypeActivite[] }>("types-activites")).donnees);
       if (nextRoute === "utilisateurs") setUtilisateurs((await api<{ donnees: User[] }>("utilisateurs")).donnees);
       if (nextRoute === "roles") {
@@ -697,14 +709,45 @@ export default function App() {
   }
 
   async function filtrerRapportMobile() {
+    if (offlineMode) { Alert.alert(t("offline"), t("reportOnlineOnly")); return; }
     const query = new URLSearchParams(rapportDraft).toString();
     setRapport((await api<{ donnees: Rapport }>(`rapports/bilan?${query}`)).donnees);
   }
 
   async function figerRapportMobile() {
+    if (!can("figer-les-rapports")) { Alert.alert(t("permissionDenied")); return; }
+    if (offlineMode) { Alert.alert(t("offline"), t("reportOnlineOnly")); return; }
     const query = rapport?.periode ? new URLSearchParams(rapport.periode).toString() : new URLSearchParams(rapportDraft).toString();
     await api(`rapports/figer?${query}`, { method: "POST", body: "{}" });
-    Alert.alert("Rapport fige", "Le rapport a ete archive.");
+    showToast(t("reportArchived"));
+    const archives = await api<{ donnees: { data: RapportInstantane[] } }>("rapports/instantanes");
+    setRapportsArchives(archives.donnees.data);
+  }
+
+  async function exporterRapportExcelMobile() {
+    if (!rapport?.activites) return;
+    try {
+      const rows = [
+        [t("code"), t("activities"), t("type"), t("income"), t("decaissements"), t("result")],
+        ...rapport.activites.map((activity) => [activity.code, activity.nom, activity.type_activite ?? "", activity.revenus, activity.decaissements, activity.resultat]),
+        ["", t("total"), "", rapport.totaux?.revenus ?? 0, rapport.totaux?.decaissements ?? 0, rapport.totaux?.resultat ?? 0],
+      ];
+      const csv = String.fromCharCode(65279) + rows.map((row) => row.map((cell) => `"${String(cell ?? "").replaceAll("\"", "\"\"")}"`).join(";")).join(String.fromCharCode(13, 10));
+      const fileUri = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory}bilan_${rapport.periode?.debut ?? "periode"}_${rapport.periode?.fin ?? ""}.csv`;
+      await FileSystem.writeAsStringAsync(fileUri, csv, { encoding: FileSystem.EncodingType.UTF8 });
+      await Sharing.shareAsync(fileUri, { mimeType: "text/csv", dialogTitle: t("exportExcel") });
+    } catch (error) { Alert.alert(t("exportExcel"), error instanceof Error ? error.message : "Erreur d’export."); }
+  }
+
+  async function exporterRapportPdfMobile() {
+    if (!rapport?.activites) return;
+    try {
+      const escape = (value: unknown) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;");
+      const table = rapport.activites.map((activity) => `<tr><td>${escape(activity.code)}</td><td>${escape(activity.nom)}</td><td>${escape(activity.type_activite)}</td><td>${escape(money(activity.revenus))}</td><td>${escape(money(activity.decaissements))}</td><td>${escape(money(activity.resultat))}</td></tr>`).join("");
+      const html = `<html lang="${lang}"><meta charset="utf-8"><style>body{font-family:${fontId === "serif" ? "Georgia,serif" : fontId === "mono" ? "monospace" : "Arial,sans-serif"};color:${colors.text};padding:20px}h1{color:${colors.blue}}.cards{display:flex;gap:8px;margin:16px 0}.card{border:1px solid ${colors.line};border-radius:8px;padding:10px;flex:1}table{width:100%;border-collapse:collapse}th{background:${colors.blue};color:${colors.onPrimary};text-align:left}td,th{padding:8px;border:1px solid ${colors.line}}tr:nth-child(even){background:${colors.bg}}</style><body><h1>${escape(t("reports"))}</h1><p>${escape(t("start"))}: ${escape(rapport.periode?.debut)} · ${escape(t("end"))}: ${escape(rapport.periode?.fin)}</p><div class="cards"><div class="card">${escape(t("income"))}: ${escape(money(rapport.totaux?.revenus))}</div><div class="card">${escape(t("decaissements"))}: ${escape(money(rapport.totaux?.decaissements))}</div><div class="card">${escape(t("result"))}: ${escape(money(rapport.totaux?.resultat))}</div></div><table><thead><tr><th>${escape(t("code"))}</th><th>${escape(t("activities"))}</th><th>${escape(t("type"))}</th><th>${escape(t("income"))}</th><th>${escape(t("decaissements"))}</th><th>${escape(t("result"))}</th></tr></thead><tbody>${table}</tbody></table></body></html>`;
+      const file = await Print.printToFileAsync({ html });
+      await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", dialogTitle: t("exportPdf") });
+    } catch (error) { Alert.alert(t("exportPdf"), error instanceof Error ? error.message : "Erreur d’export."); }
   }
 
   async function submitTypeActiviteMobile() {
@@ -1573,7 +1616,11 @@ export default function App() {
             <Field label={t("end")} value={rapportDraft.fin} onChangeText={(value) => setRapportDraft((draft) => ({ ...draft, fin: value }))} placeholder="YYYY-MM-DD" />
             <View style={styles.actionRowButtons}>
               <Pressable style={[styles.primary, styles.actionButton]} onPress={() => void filtrerRapportMobile()}><Text style={styles.primaryText}>{t("filter")}</Text></Pressable>
-              <Pressable style={[styles.secondary, styles.actionButton]} onPress={() => void figerRapportMobile()}><Text style={styles.secondaryText}>{t("freeze")}</Text></Pressable>
+              {can("figer-les-rapports") && <Pressable disabled={offlineMode} style={[styles.secondary, styles.actionButton, offlineMode && { opacity: 0.6 }]} onPress={() => void figerRapportMobile()}><Text style={styles.secondaryText}>{t("freeze")}</Text></Pressable>}
+            </View>
+            <View style={[styles.actionRowButtons, { marginTop: 10 }]}>
+              <Pressable disabled={!rapport?.activites?.length} style={[styles.primary, styles.actionButton, { opacity: rapport?.activites?.length ? 1 : 0.55 }]} onPress={() => void exporterRapportExcelMobile()}><ReportExportIcon format="excel" /><Text style={styles.primaryText}>{t("exportExcel")}</Text></Pressable>
+              <Pressable disabled={!rapport?.activites?.length} style={[styles.secondary, styles.actionButton, { opacity: rapport?.activites?.length ? 1 : 0.55 }]} onPress={() => void exporterRapportPdfMobile()}><ReportExportIcon format="pdf" /><Text style={styles.secondaryText}>{t("exportPdf")}</Text></Pressable>
             </View>
           </FormCard>
           <View style={styles.stats}>
@@ -1590,6 +1637,17 @@ export default function App() {
               item.nom,
               item.type_activite ?? item.code,
               money(item.resultat)
+            ])}
+          />
+          <DataTable
+            loading={refreshing}
+            title={t("archivedReports")}
+            empty={t("noData")}
+            heads={[t("start"), t("end"), t("actions")]}
+            rows={rapportsArchives.map((snapshot) => [
+              date(snapshot.periode_debut),
+              date(snapshot.periode_fin),
+              <Pressable key={snapshot.id} style={[styles.secondary, { paddingHorizontal: 12 }]} onPress={() => setRapport(snapshot.donnees)}><Text style={styles.secondaryText}>{t("openReport")}</Text></Pressable>,
             ])}
           />
         </>
@@ -2566,6 +2624,16 @@ function ActionRow({
         ))}
       </View>
     </View>
+  );
+}
+
+function ReportExportIcon({ format }: { format: "excel" | "pdf" }) {
+  const color = format === "excel" ? "#168447" : "#dc3545";
+  return (
+    <Svg width={21} height={24} viewBox="0 0 22 24" style={{ marginRight: 6 }}>
+      <Path d="M5 1.5h8l4 4v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-19a1 1 0 0 1 1-1Z" fill="white" fillOpacity={0.16} stroke={color} strokeWidth={1.7} />
+      <Path d="M13 1.8v4h4M7 11h8M7 14h8M7 17h6" fill="none" stroke={color} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
   );
 }
 

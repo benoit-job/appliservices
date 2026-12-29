@@ -25,6 +25,7 @@ type NotificationItem = { id: number; titre: string; message: string; type_notif
 type AuditLog = { id: number; action: string; entite: string; entite_id?: number; adresse_ip?: string; created_at?: string; utilisateur?: { nom: string; email: string } };
 type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
 type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
+type RapportInstantane = { id: number; plateforme_id?: number | null; periode_debut: string; periode_fin: string; donnees: Rapport; genere_par?: number | null };
 type Parametre = { cle: string; valeur: string; description: string };
 type Named = { id: number; nom: string };
 type References = { types_activites: TypeActivite[]; categories_transactions: Array<Named & { nature: string }>; activites: Array<Named & { code: string }>; utilisateurs: User[]; roles: Role[] };
@@ -80,6 +81,7 @@ export default function Home() {
   const [echeances, setEcheances] = useState<Echeance[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
   const [rapport, setRapport] = useState<Rapport | null>(null);
+  const [rapportsArchives, setRapportsArchives] = useState<RapportInstantane[]>([]);
   const [utilisateurs, setUtilisateurs] = useState<User[]>([]);
   const [typesActivites, setTypesActivites] = useState<TypeActivite[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -246,7 +248,14 @@ export default function Home() {
       }
       if (nextRoute === "depenses") setTransactions((await api<{ donnees: { data: Transaction[] } }>("transactions?type=decaissement")).donnees.data);
       if (nextRoute === "inventaire") setArticles((await api<{ donnees: { data: Article[] } }>("inventaire")).donnees.data);
-      if (nextRoute === "rapports") setRapport((await api<{ donnees: Rapport }>("rapports/bilan")).donnees);
+      if (nextRoute === "rapports") {
+        const [bilan, archives] = await Promise.all([
+          api<{ donnees: Rapport }>("rapports/bilan"),
+          api<{ donnees: { data: RapportInstantane[] } }>("rapports/instantanes"),
+        ]);
+        setRapport(bilan.donnees);
+        setRapportsArchives(archives.donnees.data);
+      }
       if (nextRoute === "types-activites") setTypesActivites((await api<{ donnees: TypeActivite[] }>("types-activites")).donnees);
       if (nextRoute === "utilisateurs") setUtilisateurs((await api<{ donnees: User[] }>("utilisateurs")).donnees);
       if (nextRoute === "roles") {
@@ -637,14 +646,49 @@ export default function Home() {
 
   async function filtrerRapport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (offlineMode) { showToast(t("reportOnlineOnly")); return; }
     const query = new URLSearchParams(Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>).toString();
     setRapport((await api<{ donnees: Rapport }>(`rapports/bilan?${query}`)).donnees);
   }
 
   async function figerRapport() {
+    if (offlineMode || !can("figer-les-rapports")) { showToast(offlineMode ? t("reportOnlineOnly") : t("permissionDenied")); return; }
     const query = rapport?.periode ? new URLSearchParams(rapport.periode).toString() : "";
     await api("rapports/figer" + (query ? `?${query}` : ""), { method: "POST", body: "{}" });
-    await chargerRoute("audit");
+    showToast(t("reportArchived"));
+    await chargerRoute("rapports");
+  }
+
+  function exporterRapportExcel() {
+    if (!rapport?.activites) return;
+    const rows = [
+      [t("code"), t("activities"), t("type"), t("income"), t("decaissements"), t("result")],
+      ...rapport.activites.map((activity) => [activity.code, activity.nom, activity.type_activite ?? "", activity.revenus, activity.decaissements, activity.resultat]),
+      ["", t("total"), "", rapport.totaux?.revenus ?? 0, rapport.totaux?.decaissements ?? 0, rapport.totaux?.resultat ?? 0],
+    ];
+    const csv = String.fromCharCode(65279) + rows.map((row) => row.map((cell) => `"${String(cell ?? "").replaceAll("\"", "\"\"")}"`).join(";")).join(String.fromCharCode(13, 10));
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `bilan_${rapport.periode?.debut ?? "periode"}_${rapport.periode?.fin ?? ""}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function exporterRapportPdf() {
+    if (!rapport?.activites) return;
+    const popup = window.open("", "_blank", "width=900,height=700");
+    if (!popup) { showToast(t("reportPopupBlocked")); return; }
+    popup.opener = null;
+    const colors = getComputedStyle(document.documentElement);
+    const blue = colors.getPropertyValue("--blue").trim() || "#0757a6";
+    const surface = colors.getPropertyValue("--surface").trim() || "#fff";
+    const textColor = colors.getPropertyValue("--text").trim() || "#162033";
+    const font = getComputedStyle(document.body).fontFamily;
+    const escape = (value: unknown) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+    const table = rapport.activites.map((activity) => `<tr><td>${escape(activity.code)}</td><td>${escape(activity.nom)}</td><td>${escape(activity.type_activite)}</td><td>${escape(money(activity.revenus))}</td><td>${escape(money(activity.decaissements))}</td><td>${escape(money(activity.resultat))}</td></tr>`).join("");
+    popup.document.write(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${escape(t("reports"))}</title><style>body{font-family:${font};color:${textColor};padding:28px}h1{color:${blue}}.meta{color:#708094;margin-bottom:22px}.cards{display:flex;gap:12px;margin:18px 0}.card{border:1px solid #dde5ef;border-radius:10px;padding:12px;flex:1;background:${surface}}table{width:100%;border-collapse:collapse}th{background:${blue};color:#fff;text-align:left}td,th{padding:9px;border:1px solid #dde5ef}tr:nth-child(even){background:#f5f7fb}@media print{body{padding:0}}</style></head><body><h1>${escape(t("reports"))}</h1><div class="meta">${escape(t("start"))}: ${escape(rapport.periode?.debut)} · ${escape(t("end"))}: ${escape(rapport.periode?.fin)}</div><div class="cards"><div class="card">${escape(t("income"))}: ${escape(money(rapport.totaux?.revenus))}</div><div class="card">${escape(t("decaissements"))}: ${escape(money(rapport.totaux?.decaissements))}</div><div class="card">${escape(t("result"))}: ${escape(money(rapport.totaux?.resultat))}</div></div><table><thead><tr><th>${escape(t("code"))}</th><th>${escape(t("activities"))}</th><th>${escape(t("type"))}</th><th>${escape(t("income"))}</th><th>${escape(t("decaissements"))}</th><th>${escape(t("result"))}</th></tr></thead><tbody>${table}</tbody></table><script>window.onload=()=>window.print()</script></body></html>`);
+    popup.document.close();
   }
 
   async function marquerNotificationLue(notificationId: number) {
@@ -1134,12 +1178,16 @@ export default function Home() {
 
     if (route === "rapports") {
       return <>
-        <PageTitle title={t("reports")} subtitle={t("reportsSubtitle")} action={can("figer-les-rapports") ? <button className="btn gold" onClick={() => void figerRapport()}>{t("freeze")}</button> : undefined} />
+        <PageTitle title={t("reports")} subtitle={t("reportsSubtitle")} action={can("figer-les-rapports") ? <button className="btn gold" disabled={offlineMode} onClick={() => void figerRapport()}>{t("freeze")}</button> : undefined} />
         <form className="filter-row" onSubmit={filtrerRapport}>
           <input name="debut" type="date" defaultValue={rapport?.periode?.debut ?? new Date().toISOString().slice(0, 10)} />
           <input name="fin" type="date" defaultValue={rapport?.periode?.fin ?? new Date().toISOString().slice(0, 10)} />
           <button className="btn primary">{t("filter")}</button>
         </form>
+        <div className="filter-row">
+          <button className="btn secondary" type="button" disabled={!rapport?.activites?.length} onClick={exporterRapportExcel}><ReportExportIcon format="excel" />{t("exportExcel")}</button>
+          <button className="btn secondary" type="button" disabled={!rapport?.activites?.length} onClick={exporterRapportPdf}><ReportExportIcon format="pdf" />{t("exportPdf")}</button>
+        </div>
         <div className="cards">
           <Card label={t("income")} value={money(rapport?.totaux?.revenus)} />
           <Card label={t("decaissements")} value={money(rapport?.totaux?.decaissements)} />
@@ -1149,6 +1197,9 @@ export default function Home() {
           <Table
                   loading={loading}
                   heads={["Code", t("activities"), "Type", t("income"), t("decaissements"), t("result")]} rows={(rapport?.activites ?? []).map((a) => [a.code, a.nom, a.type_activite ?? "-", money(a.revenus), money(a.decaissements), money(a.resultat)])} />
+        </Panel>
+        <Panel title={t("archivedReports")}>
+          <Table loading={loading} heads={[t("start"), t("end"), t("actions")]} rows={rapportsArchives.map((snapshot) => [date(snapshot.periode_debut), date(snapshot.periode_fin), <button className="btn secondary" key={snapshot.id} type="button" onClick={() => setRapport(snapshot.donnees)}>{t("openReport")}</button>])} />
         </Panel>
       </>;
     }
@@ -1575,6 +1626,17 @@ function Grid({ children }: { children: ReactNode }) {
 
 function ActionGroup({ children }: { children: ReactNode }) {
   return <span className="action-group">{children}</span>;
+}
+
+function ReportExportIcon({ format }: { format: "excel" | "pdf" }) {
+  const color = format === "excel" ? "#168447" : "#dc3545";
+  return (
+    <svg width="21" height="23" viewBox="0 0 22 24" fill="none" aria-hidden="true" style={{ marginRight: 7, verticalAlign: "middle", flexShrink: 0 }}>
+      <path d="M5 1.5h8l4 4v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-19a1 1 0 0 1 1-1Z" fill="currentColor" fillOpacity=".06" stroke={color} strokeWidth="1.7" />
+      <path d="M13 1.8v4h4" stroke={color} strokeWidth="1.7" strokeLinejoin="round" />
+      <path d="M7 11h8M7 14h8M7 17h6" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 function IconButton({ label, icon, tone = "default", onClick }: { label: string; icon: "edit" | "delete" | "activate" | "deactivate"; tone?: "default" | "danger" | "success" | "warning"; onClick: () => void }) {

@@ -66,6 +66,7 @@ Route::prefix('v1')->group(function () {
         Route::get('inventaire/{article}/mouvements', [InventaireController::class, 'mouvements'])->middleware('permission:voir-inventaire|gerer-l-inventaire');
 
         Route::get('rapports/bilan', [RapportController::class, 'bilan'])->middleware('permission:voir-rapports');
+        Route::get('rapports/instantanes', [RapportController::class, 'instantanes'])->middleware('permission:voir-rapports');
         Route::post('rapports/figer', [RapportController::class, 'figer'])->middleware('permission:figer-les-rapports');
 
         Route::get('plateformes', [PlateformeController::class, 'index'])->middleware('permission:voir-plateformes|gerer-les-plateformes');

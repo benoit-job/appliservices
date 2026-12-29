@@ -1,4 +1,4 @@
-﻿{
+{
   "expo": {
     "name": "KOUE MANAGER",
     "slug": "koue-manager",
@@ -13,7 +13,8 @@
       "apiUrl": "http://192.168.1.68:8020/api/v1"
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-sharing"
     ]
   }
 }
