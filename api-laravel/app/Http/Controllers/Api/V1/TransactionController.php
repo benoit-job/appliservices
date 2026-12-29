@@ -7,6 +7,8 @@ use App\Models\Activite;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class TransactionController extends ApiController
@@ -28,8 +30,26 @@ class TransactionController extends ApiController
 
     public function store(Request $request): JsonResponse
     {
+        $operationId = $request->header('Idempotency-Key');
+        if ($operationId !== null && ! preg_match('/^[A-Za-z0-9._:-]{8,64}$/', $operationId)) {
+            return $this->erreur('Identifiant de synchronisation invalide.', 422, ['idempotency_key' => ['Format invalide.']]);
+        }
+
+        if ($operationId !== null) {
+            $existing = Transaction::withoutGlobalScopes()->where('client_operation_id', $operationId)->first();
+            if ($existing) {
+                if ((int) $existing->saisi_par !== (int) $request->user()->id) {
+                    return $this->erreur('Cet identifiant de synchronisation est déjà utilisé.', 409);
+                }
+                return $this->ok(['donnees' => $existing->load(['activite', 'categorie'])], 'Transaction déjà synchronisée.');
+            }
+        }
+
         $donnees = $this->validerDonnees($request);
         $donnees['saisi_par'] = $request->user()->id;
+        if ($operationId !== null) {
+            $donnees['client_operation_id'] = $operationId;
+        }
 
         if ($request->hasFile('justificatif')) {
             $donnees['justificatif_path'] = $request->file('justificatif')->store('justificatifs', 'public');
@@ -39,7 +59,18 @@ class TransactionController extends ApiController
             $donnees['statut_validation'] = 'en_attente';
         }
 
-        $transaction = Transaction::create($donnees);
+        try {
+            $transaction = DB::transaction(fn () => Transaction::create($donnees));
+        } catch (QueryException $exception) {
+            if ($operationId === null) {
+                throw $exception;
+            }
+            $existing = Transaction::withoutGlobalScopes()->where('client_operation_id', $operationId)->first();
+            if (! $existing || (int) $existing->saisi_par !== (int) $request->user()->id) {
+                throw $exception;
+            }
+            return $this->ok(['donnees' => $existing->load(['activite', 'categorie'])], 'Transaction déjà synchronisée.');
+        }
 
         if ($transaction->echeance_id && $transaction->type === 'revenu') {
             $this->recalculerEcheance($transaction->echeance_id);

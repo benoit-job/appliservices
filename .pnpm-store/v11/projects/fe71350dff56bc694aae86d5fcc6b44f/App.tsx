@@ -2,6 +2,7 @@ import { ComponentProps, createContext, isValidElement, useContext, useEffect, u
 import {
   Alert,
   ActivityIndicator,
+  AppState,
   Animated,
   Image,
   Pressable,
@@ -15,12 +16,12 @@ import * as ImagePicker from "expo-image-picker";
 import { MultiSelect } from "react-native-element-dropdown";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
-import { api, clearToken, getToken, login, setToken } from "./src/api/client";
+import { ApiError, api, clearToken, getToken, login, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
 import { ChartGrid } from "./src/components/ChartPanel";
 import { ThemePicker } from "./src/components/ThemePicker";
 import { AppText as Text, AppTextInput as TextInput, DEFAULT_FONT_ID, FONT_STORAGE_KEY, fonts, GlobalTypography, useAppFontFamily, type FontId } from "./src/components/GlobalTypography";
-import { enqueueOperation, flushQueue, getQueue } from "./src/storage/offlineQueue";
+import { createOperationId, enqueueOperation, flushQueue, getQueue, removeQueuedOperation, updateQueuedOperation, type OfflineOperation } from "./src/storage/offlineQueue";
 import { ChartFilters, defaultChartFilters, filtersToQuery, Graphique } from "./src/types/charts";
 import { createAppStyles, type AppStyles } from "./createAppStyles";
 import { DEFAULT_THEME_ID, THEME_STORAGE_KEY, getTheme, type ThemeColors, type ThemeId } from "./themes";
@@ -218,6 +219,8 @@ export default function App() {
   const [offlineCount, setOfflineCount] = useState(0);
   const [offlineMode, setOfflineMode] = useState(false);
   const [offlineLoading, setOfflineLoading] = useState(false);
+  const [resolvingOperationId, setResolvingOperationId] = useState<string | null>(null);
+  const queueSyncLock = useRef(false);
   const [email, setEmail] = useState("admin@kouemanager.local");
   const [password, setPassword] = useState("Admin@1234");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
@@ -316,6 +319,19 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, []);
+
+  useEffect(() => {
+    if (!ready || !user || offlineMode) return;
+    const syncPending = async () => {
+      const queue = await getQueue();
+      if (queue.some((operation) => operation.status === "pending")) void retryQueueSync();
+    };
+    void syncPending();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void syncPending();
+    });
+    return () => subscription.remove();
+  }, [ready, user, offlineMode]);
 
   async function bootstrap() {
     const savedLang = await AsyncStorage.getItem("koue_lang");
@@ -500,6 +516,10 @@ export default function App() {
   }
 
   async function submitTransactionRapide(type: "revenu" | "decaissement") {
+    if (!can("saisir-des-transactions")) {
+      Alert.alert(t("permissionDenied"));
+      return;
+    }
     const selectedActivityIds = transactionDraft.activite_id.split(",").filter(Boolean);
     const selectedCategoryIds = transactionDraft.categorie_id.split(",").filter(Boolean);
     const selectedDeadlineIds = transactionDraft.echeance_id.split(",").filter(Boolean);
@@ -524,16 +544,44 @@ export default function App() {
       note: transactionDraft.note || undefined,
     };
 
-    try {
-      if (offlineMode) throw new Error("offline-mode");
-      await api("transactions", { method: "POST", body: JSON.stringify(payload) });
+    const operationId = resolvingOperationId ?? createOperationId();
+    if (offlineMode) {
+      await enqueueOperation({ id: operationId, path: "transactions", method: "POST", payload, status: "pending", lastError: undefined });
+      setOfflineCount((await getQueue()).length);
+      setResolvingOperationId(null);
       setMontant("");
       setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
-      await loadData();
-      await openRoute(type === "revenu" ? "versements" : "depenses");
-    } catch {
-      await enqueueOperation({ path: "transactions", method: "POST", payload });
+      Alert.alert(t("offline"), t("operationQueued"));
+      return;
+    }
+
+    try {
+      await api("transactions", {
+        method: "POST",
+        headers: { "Idempotency-Key": operationId },
+        body: JSON.stringify(payload),
+      });
+      if (operationId) await removeQueuedOperation(operationId);
+      setResolvingOperationId(null);
       setOfflineCount((await getQueue()).length);
+      setMontant("");
+      setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
+      try {
+        await loadData();
+        await openRoute(type === "revenu" ? "versements" : "depenses");
+      } catch (error) {
+        Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        if (operationId) await updateQueuedOperation(operationId, { payload, status: "conflict", lastError: error.message });
+        Alert.alert(t("syncConflictTitle"), error.message);
+        setOfflineCount((await getQueue()).length);
+        return;
+      }
+      await enqueueOperation({ id: operationId, path: "transactions", method: "POST", payload, status: "pending", lastError: error instanceof Error ? error.message : undefined });
+      setOfflineCount((await getQueue()).length);
+      setResolvingOperationId(null);
       Alert.alert(t("offline"), t("operationQueued"));
     }
   }
@@ -844,6 +892,87 @@ export default function App() {
     }
   }
 
+  function presentQueueConflict(operation: OfflineOperation) {
+    Alert.alert(
+      t("syncConflictTitle"),
+      `${operation.path} · ${operation.createdAt}\n${operation.lastError ?? t("syncError")}`,
+      [
+        {
+          text: t("edit"),
+          onPress: () => {
+            const payload = (operation.payload ?? {}) as Record<string, unknown>;
+            const field = (key: string) => {
+              const value = payload[key];
+              return Array.isArray(value) ? String(value[0] ?? "") : String(value ?? "");
+            };
+            setTransactionDraft((draft) => ({
+              ...draft,
+              activite_id: field("activite_id"),
+              categorie_id: field("categorie_id"),
+              echeance_id: field("echeance_id"),
+              montant: field("montant"),
+              date_transaction: field("date_transaction") || today(),
+              mode_paiement: field("mode_paiement") || "especes",
+              note: field("note"),
+            }));
+            setMontant(field("montant"));
+            setResolvingOperationId(operation.id);
+            setRoute(field("type") === "decaissement" ? "depenses" : "versements");
+            setMenuOpen(false);
+          },
+        },
+        {
+          text: t("retrySync"),
+          onPress: () => {
+            void (async () => {
+              await updateQueuedOperation(operation.id, { status: "pending", lastError: undefined });
+              await retryQueueSync();
+            })();
+          },
+        },
+        {
+          text: t("delete"),
+          style: "destructive",
+          onPress: () => Alert.alert(t("discardQueuedTitle"), t("discardQueuedText"), [
+            { text: t("cancel"), style: "cancel" },
+            { text: t("delete"), style: "destructive", onPress: () => {
+              void (async () => {
+                await removeQueuedOperation(operation.id);
+                const remaining = await getQueue();
+                setOfflineCount(remaining.length);
+                const nextConflict = remaining.find((item) => item.status === "conflict");
+                if (nextConflict) presentQueueConflict(nextConflict);
+              })();
+            } },
+          ]),
+        },
+      ],
+    );
+  }
+
+  async function retryQueueSync() {
+    if (queueSyncLock.current) return;
+    queueSyncLock.current = true;
+    setOfflineLoading(true);
+    try {
+      const result = await flushQueue(api);
+      const queue = await getQueue();
+      setOfflineCount(queue.length);
+      if (result.interrupted) Alert.alert(t("syncErrorTitle"), result.interrupted);
+      const conflict = result.conflicts[0];
+      if (conflict) presentQueueConflict(conflict);
+      if (result.synced > 0) {
+        await loadData();
+        await openRoute(route);
+      }
+    } catch (error) {
+      Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
+    } finally {
+      setOfflineLoading(false);
+      queueSyncLock.current = false;
+    }
+  }
+
   async function toggleOfflineMode() {
     setOfflineLoading(true);
     const goingOffline = !offlineMode;
@@ -852,10 +981,7 @@ export default function App() {
       if (goingOffline) {
         await new Promise((resolve) => setTimeout(resolve, 900));
       } else {
-        await flushQueue(api);
-        setOfflineCount((await getQueue()).length);
-        await loadData();
-        await openRoute(route);
+        await retryQueueSync();
       }
     } catch (error) {
       Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));

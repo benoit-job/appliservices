@@ -26,6 +26,7 @@ class Transaction extends Model
         'valide_le',
         'note',
         'select_values',
+        'client_operation_id',
     ];
 
     protected $casts = [

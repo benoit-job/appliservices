@@ -16,6 +16,18 @@ const resolveApiBaseUrl = () => {
 
 const API_URL = resolveApiBaseUrl();
 
+export class ApiError extends Error {
+  status: number;
+  response: unknown;
+
+  constructor(message: string, status: number, response: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.response = response;
+  }
+}
+
 export async function getToken() {
   return SecureStore.getItemAsync(TOKEN_KEY);
 }
@@ -57,7 +69,7 @@ export async function api<T>(path: string, options: RequestInit & { skipAuth?: b
 
   if (!response.ok || json.statut === "erreur") {
     const firstValidationError = Object.values(json.errors ?? json.erreurs ?? {}).flat()[0];
-    throw new Error(firstValidationError ?? json.message ?? `Erreur API (${response.status || "inconnue"})`);
+    throw new ApiError(String(firstValidationError ?? json.message ?? `Erreur API (${response.status || "inconnue"})`), response.status, json);
   }
   return json as T & { statut: "ok" };
 }
