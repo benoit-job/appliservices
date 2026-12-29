@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\JournalAudit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 abstract class ApiController extends Controller
 {
@@ -37,6 +38,20 @@ abstract class ApiController extends Controller
             'details' => $details,
             'adresse_ip' => $request->ip(),
             'agent_utilisateur' => substr((string) $request->userAgent(), 0, 255),
+        ]);
+    }
+
+    protected function historiser(Request $request, string $entite, int $entiteId, string $action, ?array $avant, ?array $apres): void
+    {
+        DB::table('historique_donnees')->insert([
+            'entite' => $entite,
+            'entite_id' => $entiteId,
+            'action' => $action,
+            'utilisateur_id' => $request->user()?->id,
+            'donnees_avant' => $avant === null ? null : json_encode($avant, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'donnees_apres' => $apres === null ? null : json_encode($apres, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'adresse_ip' => $request->ip(),
+            'created_at' => now(),
         ]);
     }
 

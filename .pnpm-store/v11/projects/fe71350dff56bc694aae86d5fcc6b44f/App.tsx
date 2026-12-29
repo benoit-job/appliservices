@@ -32,10 +32,10 @@ type User = { id: number; role_id?: number; nom: string; email: string; telephon
 type Reference = { id: number; nom: string; code?: string; nature?: string };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug?: string; frequence_versement: string; a_versement_recurrent: boolean; actif: boolean; activites_count?: number };
-type Activite = { id: number; type_activite_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; type_activite?: { nom: string }; gerant?: { nom: string; email: string } };
-type Transaction = { id: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; statut_validation?: string; activite?: { nom: string; code: string }; categorie?: { nom: string } };
+type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string }; gerant?: { nom: string; email: string } };
+type Transaction = { id: number; activite_id?: number; categorie_id?: number; echeance_id?: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; note?: string; statut_validation?: string; activite?: { nom: string; code: string }; categorie?: { nom: string } };
 type Echeance = { id: number; statut: string; debut_periode?: string; fin_periode?: string; montant_attendu: string | number; montant_paye: string | number; activite?: { code: string; nom: string } };
-type Article = { id: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; activite?: { nom: string; code: string } };
+type Article = { id: number; activite_id?: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; attributs?: Record<string, unknown>; activite?: { nom: string; code: string } };
 type NotificationItem = { id: number; titre: string; message: string; type_notification: string; lu: boolean };
 type AuditLog = { id: number; action: string; entite: string; entite_id?: number; created_at?: string; utilisateur?: { nom: string; email: string } };
 type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
@@ -225,6 +225,11 @@ export default function App() {
   const [password, setPassword] = useState("Admin@1234");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [userSaving, setUserSaving] = useState(false);
+  const [recordSaving, setRecordSaving] = useState(false);
+  const [editingActivityId, setEditingActivityId] = useState<number | null>(null);
+  const [editingTransactionId, setEditingTransactionId] = useState<number | null>(null);
+  const [editingArticleId, setEditingArticleId] = useState<number | null>(null);
+  const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
   const [montant, setMontant] = useState("");
   const [activiteDraft, setActiviteDraft] = useState({
     type_activite_id: "",
@@ -485,7 +490,14 @@ export default function App() {
         setVueEnsemble(response.graphiques ?? []);
       }
       if (nextRoute === "activites") setActivites((await api<{ donnees: Activite[] }>("activites")).donnees);
-      if (nextRoute === "versements") setEcheances((await api<{ donnees: { data: Echeance[] } }>("echeances-versements")).donnees.data);
+      if (nextRoute === "versements") {
+        const [deadlines, paid] = await Promise.all([
+          api<{ donnees: { data: Echeance[] } }>("echeances-versements"),
+          api<{ donnees: { data: Transaction[] } }>("transactions?type=revenu"),
+        ]);
+        setEcheances(deadlines.donnees.data);
+        setTransactions(paid.donnees.data);
+      }
       if (nextRoute === "depenses") setTransactions((await api<{ donnees: { data: Transaction[] } }>("transactions?type=decaissement")).donnees.data);
       if (nextRoute === "inventaire") setArticles((await api<{ donnees: { data: Article[] } }>("inventaire")).donnees.data);
       if (nextRoute === "rapports") setRapport((await api<{ donnees: Rapport }>("rapports/bilan")).donnees);
@@ -516,6 +528,7 @@ export default function App() {
   }
 
   async function submitTransactionRapide(type: "revenu" | "decaissement") {
+    if (recordSaving) return;
     if (!can("saisir-des-transactions")) {
       Alert.alert(t("permissionDenied"));
       return;
@@ -544,8 +557,9 @@ export default function App() {
       note: transactionDraft.note || undefined,
     };
 
+    const editingId = editingTransactionId;
     const operationId = resolvingOperationId ?? createOperationId();
-    if (offlineMode) {
+    if (offlineMode && !editingId) {
       await enqueueOperation({ id: operationId, path: "transactions", method: "POST", payload, status: "pending", lastError: undefined });
       setOfflineCount((await getQueue()).length);
       setResolvingOperationId(null);
@@ -554,11 +568,13 @@ export default function App() {
       Alert.alert(t("offline"), t("operationQueued"));
       return;
     }
+    if (offlineMode && editingId) { Alert.alert(t("offline"), t("recordsOnlineOnly")); return; }
 
+    setRecordSaving(true);
     try {
-      await api("transactions", {
-        method: "POST",
-        headers: { "Idempotency-Key": operationId },
+      await api(editingId ? `transactions/${editingId}` : "transactions", {
+        method: editingId ? "PUT" : "POST",
+        headers: editingId ? undefined : { "Idempotency-Key": operationId },
         body: JSON.stringify(payload),
       });
       if (operationId) await removeQueuedOperation(operationId);
@@ -566,6 +582,8 @@ export default function App() {
       setOfflineCount((await getQueue()).length);
       setMontant("");
       setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
+      setEditingTransactionId(null);
+      showToast(t(editingId ? "transactionUpdated" : "transactionCreated"));
       try {
         await loadData();
         await openRoute(type === "revenu" ? "versements" : "depenses");
@@ -573,6 +591,7 @@ export default function App() {
         Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
       }
     } catch (error) {
+      if (editingId) { Alert.alert(t("saveError"), error instanceof Error ? error.message : "Erreur API"); return; }
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
         if (operationId) await updateQueuedOperation(operationId, { payload, status: "conflict", lastError: error.message });
         Alert.alert(t("syncConflictTitle"), error.message);
@@ -583,17 +602,24 @@ export default function App() {
       setOfflineCount((await getQueue()).length);
       setResolvingOperationId(null);
       Alert.alert(t("offline"), t("operationQueued"));
+    } finally {
+      setRecordSaving(false);
     }
   }
 
   async function submitActiviteMobile() {
+    if (recordSaving) return;
+    if (!can("gerer-les-activites")) { Alert.alert(t("permissionDenied")); return; }
+    if (offlineMode) { Alert.alert(t("offline"), t("recordsOnlineOnly")); return; }
     if (!activiteDraft.type_activite_id || !activiteDraft.code || !activiteDraft.nom) {
       Alert.alert("Information manquante", "Renseignez le type, le code et le nom.");
       return;
     }
 
-    await api("activites", {
-      method: "POST",
+    setRecordSaving(true);
+    try {
+    await api(editingActivityId ? `activites/${editingActivityId}` : "activites", {
+      method: editingActivityId ? "PUT" : "POST",
       body: JSON.stringify({
         ...activiteDraft,
         gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id || null,
@@ -601,19 +627,60 @@ export default function App() {
       }),
     });
     setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" });
+    setEditingActivityId(null);
+    showToast(t(editingActivityId ? "activityUpdated" : "activityCreated"));
     await loadData();
     await openRoute("activites");
+    } catch (error) { Alert.alert(t("saveError"), error instanceof Error ? error.message : "Erreur API"); }
+    finally { setRecordSaving(false); }
   }
 
   async function submitArticleMobile() {
+    if (recordSaving) return;
+    if (!can("gerer-l-inventaire")) { Alert.alert(t("permissionDenied")); return; }
+    if (offlineMode) { Alert.alert(t("offline"), t("recordsOnlineOnly")); return; }
     if (!articleDraft.activite_id || !articleDraft.nom) {
       Alert.alert("Information manquante", "Renseignez l'activite et le nom de l'article.");
       return;
     }
 
-    await api("inventaire", { method: "POST", body: JSON.stringify({ ...articleDraft, attributs: {} }) });
+    setRecordSaving(true);
+    try {
+    await api(editingArticleId ? `inventaire/${editingArticleId}` : "inventaire", { method: editingArticleId ? "PUT" : "POST", body: JSON.stringify({ ...articleDraft, attributs: articles.find((item) => item.id === editingArticleId)?.attributs ?? {} }) });
     setArticleDraft({ activite_id: "", nom: "", type_article: "bien_durable", quantite: "1", unite: "unite", valeur_unitaire: "0", seuil_alerte: "" });
+    setEditingArticleId(null);
+    showToast(t(editingArticleId ? "articleUpdated" : "articleCreated"));
     await openRoute("inventaire");
+    } catch (error) { Alert.alert(t("saveError"), error instanceof Error ? error.message : "Erreur API"); }
+    finally { setRecordSaving(false); }
+  }
+
+  function confirmerSuppression(type: "activites" | "transactions" | "inventaire", id: number) {
+    if (offlineMode || deletingRecordId !== null) return;
+    Alert.alert(t("deleteRecordTitle"), t("deleteRecordText"), [
+      { text: t("cancel"), style: "cancel" },
+      { text: t("delete"), style: "destructive", onPress: () => { void (async () => {
+        setDeletingRecordId(id);
+        try { await api(`${type}/${id}`, { method: "DELETE" }); await openRoute(route); showToast(t("recordDeleted")); }
+        catch (error) { Alert.alert(t("deleteError"), error instanceof Error ? error.message : "Erreur API"); }
+        finally { setDeletingRecordId(null); }
+      })(); } },
+    ]);
+  }
+
+  function modifierActivite(item: Activite) {
+    setEditingActivityId(item.id);
+    setActiviteDraft({ type_activite_id: String(item.type_activite_id ?? ""), gerant_utilisateur_id: String(item.gerant_utilisateur_id ?? ""), code: item.code, nom: item.nom, montant_versement: String(item.montant_versement), date_demarrage: item.date_demarrage?.slice(0, 10) ?? today(), statut: item.statut, attributs: JSON.stringify(item.attributs ?? {}) });
+  }
+
+  function modifierTransaction(item: Transaction) {
+    setEditingTransactionId(item.id);
+    setTransactionDraft({ activite_id: String(item.activite_id ?? ""), categorie_id: String(item.categorie_id ?? ""), echeance_id: String(item.echeance_id ?? ""), montant: String(item.montant), date_transaction: item.date_transaction.slice(0, 10), mode_paiement: item.mode_paiement, note: item.note ?? "" });
+  }
+
+  function modifierArticle(item: Article) {
+    setEditingArticleId(item.id);
+    setArticleDraft({ activite_id: String(item.activite_id ?? ""), nom: item.nom, type_article: item.type_article, quantite: String(item.quantite), unite: item.unite, valeur_unitaire: String(item.valeur_unitaire), seuil_alerte: item.seuil_alerte == null ? "" : String(item.seuil_alerte) });
   }
 
   async function submitMouvementMobile() {
@@ -875,8 +942,20 @@ export default function App() {
   }
 
   async function validerTransactionMobile(transactionId: number, statut: "valide" | "rejete") {
-    await api(`transactions/${transactionId}/validation`, { method: "PATCH", body: JSON.stringify({ statut_validation: statut }) });
-    await openRoute("depenses");
+    if (offlineMode) {
+      Alert.alert(t("offline"), t("transactionValidationOnlineOnly"));
+      return;
+    }
+    if (!can("valider-des-transactions")) {
+      Alert.alert(t("permissionDenied"));
+      return;
+    }
+    try {
+      await api(`transactions/${transactionId}/validation`, { method: "PATCH", body: JSON.stringify({ statut_validation: statut }) });
+      await openRoute("depenses");
+    } catch (error) {
+      Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
+    }
   }
 
   async function appliquerFiltresGraphiques() {
@@ -1374,19 +1453,21 @@ export default function App() {
             <Field label={t("startDate")} value={activiteDraft.date_demarrage} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, date_demarrage: value }))} placeholder="YYYY-MM-DD" />
             <ChoiceGroup label={t("status")} items={statusOptions} selected={activiteDraft.statut} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, statut: value }))} />
             <Field label={t("jsonAttributes")} value={activiteDraft.attributs} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, attributs: value }))} placeholder='{"plaque":"1234CI"}' multiline />
-            <Pressable style={styles.primary} onPress={() => void submitActiviteMobile()}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+            <Pressable disabled={recordSaving || offlineMode} style={[styles.primary, (recordSaving || offlineMode) && { opacity: 0.65 }]} onPress={() => void submitActiviteMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingActivityId ? t("saveChanges") : t("save")}</Text>}</Pressable>
+            {editingActivityId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingActivityId(null); setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
           </FormCard>
           <DataTable
             loading={refreshing}
             title={t("activitiesList")}
             empty={t("noActivities")}
-            heads={[t("name"), t("code"), t("type"), t("assignedManager"), t("status")]}
+            heads={[t("name"), t("code"), t("type"), t("assignedManager"), t("status"), t("actions")]}
             rows={activites.map((item) => [
               item.nom,
               item.code,
               item.type_activite?.nom ?? t("typeFallback"),
               item.gerant?.nom ?? t("noManager"),
-              <Pill key="pill" value={t(item.statut)} />
+              <Pill key="pill" value={t(item.statut)} />,
+              can("gerer-les-activites") && !offlineMode ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierActivite(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("activites", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
             ])}
           />
         </>
@@ -1410,6 +1491,7 @@ export default function App() {
               <Pill key="pill" value={t(item.statut)} />
             ])}
           />
+          <DataTable loading={refreshing} title={t("history")} empty={t("noInstallments")} heads={[t("date"), t("activity"), t("category"), t("amount"), t("actions")]} rows={transactions.map((item) => [date(item.date_transaction), item.activite?.nom ?? "-", item.categorie?.nom ?? "-", money(item.montant), can("gerer-les-transactions") && !offlineMode ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"])} />
         </>
       );
     }
@@ -1430,14 +1512,11 @@ export default function App() {
               item.activite?.nom ?? "-",
               item.mode_paiement,
               money(item.montant),
-              item.statut_validation === "en_attente" ? (
-                <View key="acts" style={{ flexDirection: "row", gap: 8 }}>
-                  <ActionIconButton icon="check" label={t("validate")} onPress={() => void validerTransactionMobile(item.id, "valide")} />
-                  <ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} />
-                </View>
-              ) : (
-                <Pill key="pill" value={t(item.statut_validation ?? "pending")} />
-              )
+              <View key="acts" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                {item.statut_validation === "en_attente" && can("valider-des-transactions") && !offlineMode ? <><ActionIconButton icon="check" label={t("validate")} onPress={() => void validerTransactionMobile(item.id, "valide")} /><ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} /></> : <TransactionStatusPill status={item.statut_validation ?? "valide"} />}
+                {can("gerer-les-transactions") && !offlineMode && <><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} /></>}
+                {deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}
+              </View>
             ])}
           />
         </>
@@ -1456,7 +1535,8 @@ export default function App() {
             <Field label={t("unit")} value={articleDraft.unite} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, unite: value }))} />
             <Field label={t("unitValue")} value={articleDraft.valeur_unitaire} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, valeur_unitaire: value }))} keyboardType="numeric" />
             <Field label={t("alertThreshold")} value={articleDraft.seuil_alerte} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, seuil_alerte: value }))} keyboardType="numeric" />
-            <Pressable style={styles.primary} onPress={() => void submitArticleMobile()}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+            <Pressable disabled={recordSaving || offlineMode} style={[styles.primary, (recordSaving || offlineMode) && { opacity: 0.65 }]} onPress={() => void submitArticleMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingArticleId ? t("saveChanges") : t("save")}</Text>}</Pressable>
+            {editingArticleId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingArticleId(null); setArticleDraft({ activite_id: "", nom: "", type_article: "bien_durable", quantite: "1", unite: "unite", valeur_unitaire: "0", seuil_alerte: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
           </FormCard>
           <FormCard title={t("stockMovement")}>
             <ChoiceGroup label={t("article")} items={articles} selected={mouvementDraft.article_id} onSelect={(value) => setMouvementDraft((draft) => ({ ...draft, article_id: value }))} />
@@ -1470,13 +1550,14 @@ export default function App() {
             loading={refreshing}
             title={t("articles")}
             empty={t("noArticles")}
-            heads={[t("name"), t("activity"), t("quantity"), t("unitValue"), t("total")]}
+            heads={[t("name"), t("activity"), t("quantity"), t("unitValue"), t("total"), t("actions")]}
             rows={articles.map((item) => [
               item.nom,
               item.activite?.nom ?? "-",
               `${item.quantite} ${item.unite}`,
               money(item.valeur_unitaire),
-              money(Number(item.quantite) * Number(item.valeur_unitaire))
+              money(Number(item.quantite) * Number(item.valeur_unitaire)),
+              can("gerer-l-inventaire") && !offlineMode ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierArticle(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("inventaire", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
             ])}
           />
         </>
@@ -1918,7 +1999,7 @@ export default function App() {
   function TransactionFormCard({ type }: { type: "revenu" | "decaissement" }) {
     const categories = references.categories_transactions.filter((item) => item.nature === type);
     return (
-      <FormCard title={type === "revenu" ? t("newInstallment") : t("newExpense")}>
+      <FormCard title={editingTransactionId ? t("edit") : type === "revenu" ? t("newInstallment") : t("newExpense")}>
         <ChoiceGroup label={t("activity")} items={references.activites} selected={transactionDraft.activite_id} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, activite_id: value }))} />
         <ChoiceGroup label={t("category")} items={categories} selected={transactionDraft.categorie_id} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, categorie_id: value }))} />
         {type === "revenu" && (
@@ -1928,9 +2009,10 @@ export default function App() {
         <Field label={t("date")} value={transactionDraft.date_transaction} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, date_transaction: value }))} placeholder="YYYY-MM-DD" />
         <ChoiceGroup label={t("payment")} items={paymentOptions} selected={transactionDraft.mode_paiement} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, mode_paiement: value }))} />
         <Field label={t("noteReceipt")} value={transactionDraft.note} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, note: value }))} multiline />
-        <Pressable style={styles.primary} onPress={() => void submitTransactionRapide(type)}>
-          <Text style={styles.primaryText}>{type === "revenu" ? t("saveInstallment") : t("saveExpense")}</Text>
+        <Pressable disabled={recordSaving || offlineMode} style={[styles.primary, (recordSaving || offlineMode) && { opacity: 0.65 }]} onPress={() => void submitTransactionRapide(type)}>
+          {recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingTransactionId ? t("saveChanges") : type === "revenu" ? t("saveInstallment") : t("saveExpense")}</Text>}
         </Pressable>
+        {editingTransactionId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingTransactionId(null); setTransactionDraft({ activite_id: "", categorie_id: "", echeance_id: "", montant: "", date_transaction: today(), mode_paiement: "especes", note: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
       </FormCard>
     );
   }
@@ -2410,6 +2492,13 @@ function ListCard({ title, empty, loading = false, children }: { title: string; 
 function Pill({ value }: { value: string | number }) {
   const { styles } = useAppTheme();
   return <Text style={[styles.pill, { alignSelf: "flex-start" }]} numberOfLines={1}>{value}</Text>;
+}
+
+function TransactionStatusPill({ status }: { status: string }) {
+  const { colors, styles } = useAppTheme();
+  const { t } = useAppLocale();
+  const color = status === "valide" || status === "paye" ? colors.green : status === "rejete" || status === "en_retard" || status === "impaye" ? colors.red : colors.gold;
+  return <Text style={[styles.pill, { alignSelf: "flex-start", color, backgroundColor: `${color}20` }]} numberOfLines={1}>{t(status)}</Text>;
 }
 
 function UserStatusPill({ status, labels }: { status: string; labels: { active: string; inactive: string; suspended: string } }) {

@@ -17,10 +17,10 @@ type Role = { id: number; nom: string; slug?: string; description?: string; perm
 type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; derniere_connexion?: string; role?: { nom: string; slug?: string; permissions?: Permission[] }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug: string; a_versement_recurrent: boolean; frequence_versement: string; schema_champs?: Record<string, string> | null; icone?: string; couleur?: string; actif: boolean; activites_count?: number };
-type Activite = { id: number; type_activite_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; attributs?: Record<string, unknown>; type_activite?: { nom: string; couleur?: string }; gerant?: { nom: string; email: string } };
-type Transaction = { id: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; statut_validation?: string; note?: string; activite?: { nom: string; code: string }; categorie?: { nom: string }; auteur?: { nom: string } };
+type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string; couleur?: string }; gerant?: { nom: string; email: string } };
+type Transaction = { id: number; activite_id?: number; categorie_id?: number; echeance_id?: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; statut_validation?: string; note?: string; activite?: { nom: string; code: string }; categorie?: { nom: string }; auteur?: { nom: string } };
 type Echeance = { id: number; debut_periode: string; fin_periode: string; montant_attendu: string | number; montant_paye: string | number; statut: string; activite?: { nom: string; code: string } };
-type Article = { id: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; activite?: { nom: string; code: string } };
+type Article = { id: number; activite_id?: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; attributs?: Record<string, unknown>; activite?: { nom: string; code: string } };
 type NotificationItem = { id: number; titre: string; message: string; type_notification: string; lu: boolean; created_at?: string };
 type AuditLog = { id: number; action: string; entite: string; entite_id?: number; adresse_ip?: string; created_at?: string; utilisateur?: { nom: string; email: string } };
 type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
@@ -65,6 +65,11 @@ export default function Home() {
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [userSubmitting, setUserSubmitting] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editingActivity, setEditingActivity] = useState<Activite | null>(null);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [editingArticle, setEditingArticle] = useState<Article | null>(null);
+  const [recordSubmitting, setRecordSubmitting] = useState(false);
+  const [deletingRecord, setDeletingRecord] = useState<string | null>(null);
   const [refs, setRefs] = useState<References>({ types_activites: [], categories_transactions: [], activites: [], utilisateurs: [], roles: [] });
   const [dashboard, setDashboard] = useState<{ resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] }>({});
   const [vueEnsemble, setVueEnsemble] = useState<Graphique[]>([]);
@@ -231,7 +236,14 @@ export default function Home() {
         }
       }
       if (nextRoute === "activites") setActivites((await api<{ donnees: Activite[] }>("activites")).donnees);
-      if (nextRoute === "versements") setEcheances((await api<{ donnees: { data: Echeance[] } }>("echeances-versements")).donnees.data);
+      if (nextRoute === "versements") {
+        const [deadlines, paid] = await Promise.all([
+          api<{ donnees: { data: Echeance[] } }>("echeances-versements"),
+          api<{ donnees: { data: Transaction[] } }>("transactions?type=revenu"),
+        ]);
+        setEcheances(deadlines.donnees.data);
+        setTransactions(paid.donnees.data);
+      }
       if (nextRoute === "depenses") setTransactions((await api<{ donnees: { data: Transaction[] } }>("transactions?type=decaissement")).donnees.data);
       if (nextRoute === "inventaire") setArticles((await api<{ donnees: { data: Article[] } }>("inventaire")).donnees.data);
       if (nextRoute === "rapports") setRapport((await api<{ donnees: Rapport }>("rapports/bilan")).donnees);
@@ -385,31 +397,76 @@ export default function Home() {
 
   async function submitActivite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    await api("activites", { method: "POST", body: JSON.stringify({ ...data, attributs: parseJsonObject(data.attributs), statut: data.statut || "actif" }) });
-    event.currentTarget.reset();
-    await chargerBase();
-    await chargerRoute("activites");
+    if (!can("gerer-les-activites")) { await Swal.fire({ title: t("permissionDenied"), icon: "warning", width: 360 }); return; }
+    if (recordSubmitting) return;
+    const form = event.currentTarget;
+    if (offlineMode) { await Swal.fire({ title: t("offline"), text: t("recordsOnlineOnly"), icon: "warning", width: 360 }); return; }
+    const data = Object.fromEntries(new FormData(form));
+    const editing = editingActivity;
+    setRecordSubmitting(true);
+    try {
+      await api(editing ? `activites/${editing.id}` : "activites", { method: editing ? "PUT" : "POST", body: JSON.stringify({ ...data, attributs: parseJsonObject(data.attributs), statut: data.statut || "actif" }) });
+      form.reset(); setEditingActivity(null);
+      await chargerRoute("activites");
+      showToast(t(editing ? "activityUpdated" : "activityCreated"));
+    } catch (err) { await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    finally { setRecordSubmitting(false); }
   }
 
   async function submitTransaction(event: FormEvent<HTMLFormElement>, type: "revenu" | "decaissement") {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    if (editingTransaction ? !can("gerer-les-transactions") : !can("saisir-des-transactions")) { await Swal.fire({ title: t("permissionDenied"), icon: "warning", width: 360 }); return; }
+    if (recordSubmitting) return;
+    const form = event.currentTarget;
+    if (offlineMode) { await Swal.fire({ title: t("offline"), text: t("recordsOnlineOnly"), icon: "warning", width: 360 }); return; }
+    const data = new FormData(form);
     data.set("type", type);
     const justificatif = data.get("justificatif");
     if (justificatif instanceof File && justificatif.size === 0) data.delete("justificatif");
-    await api("transactions", { method: "POST", body: data });
-    event.currentTarget.reset();
-    await chargerBase();
-    await chargerRoute(type === "revenu" ? "versements" : "depenses");
+    const editing = editingTransaction;
+    setRecordSubmitting(true);
+    try {
+      if (editing) {
+        data.append("_method", "PUT");
+        await api(`transactions/${editing.id}`, { method: "POST", body: data });
+      } else await api("transactions", { method: "POST", body: data });
+      form.reset(); setEditingTransaction(null);
+      await chargerRoute(type === "revenu" ? "versements" : "depenses");
+      showToast(t(editing ? "transactionUpdated" : "transactionCreated"));
+    } catch (err) { await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    finally { setRecordSubmitting(false); }
   }
 
   async function submitArticle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    await api("inventaire", { method: "POST", body: JSON.stringify({ ...data, attributs: {} }) });
-    event.currentTarget.reset();
-    await chargerRoute("inventaire");
+    if (!can("gerer-l-inventaire")) { await Swal.fire({ title: t("permissionDenied"), icon: "warning", width: 360 }); return; }
+    if (recordSubmitting) return;
+    const form = event.currentTarget;
+    if (offlineMode) { await Swal.fire({ title: t("offline"), text: t("recordsOnlineOnly"), icon: "warning", width: 360 }); return; }
+    const data = Object.fromEntries(new FormData(form));
+    const editing = editingArticle;
+    setRecordSubmitting(true);
+    try {
+      await api(editing ? `inventaire/${editing.id}` : "inventaire", { method: editing ? "PUT" : "POST", body: JSON.stringify({ ...data, attributs: editing?.attributs ?? {} }) });
+      form.reset(); setEditingArticle(null);
+      await chargerRoute("inventaire");
+      showToast(t(editing ? "articleUpdated" : "articleCreated"));
+    } catch (err) { await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    finally { setRecordSubmitting(false); }
+  }
+
+  async function deleteRecord(kind: "activites" | "transactions" | "inventaire", id: number) {
+    if (offlineMode || deletingRecord) return;
+    const key = `${kind}-${id}`;
+    const result = await Swal.fire({ title: t("deleteRecordTitle"), text: t("deleteRecordText"), icon: "warning", showCancelButton: true, confirmButtonColor: "var(--red)", cancelButtonColor: "var(--muted)", confirmButtonText: t("delete"), cancelButtonText: t("cancel"), width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" }, background: "var(--surface)", color: "var(--text)" });
+    if (!result.isConfirmed) return;
+    setDeletingRecord(key);
+    try {
+      await api(`${kind}/${id}`, { method: "DELETE" });
+      await chargerRoute(route);
+      showToast(t("recordDeleted"));
+    } catch (err) { await Swal.fire({ title: t("deleteError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    finally { setDeletingRecord(null); }
   }
 
   async function submitMouvementArticle(event: FormEvent<HTMLFormElement>) {
@@ -596,6 +653,14 @@ export default function Home() {
   }
 
   async function validerTransaction(id: number, statut: "valide" | "rejete") {
+    if (offlineMode) {
+      setError(t("transactionValidationOnlineOnly"));
+      return;
+    }
+    if (!can("valider-des-transactions")) {
+      setError(t("permissionDenied"));
+      return;
+    }
     try {
       await api(`transactions/${id}/validation`, { method: "PATCH", body: JSON.stringify({ statut_validation: statut }) });
       await chargerRoute("depenses");
@@ -950,22 +1015,25 @@ export default function Home() {
         <PageTitle title={t("activities")} subtitle={t("activitiesSubtitle")} />
         <Grid>
           <Panel title={t("newActivity") ?? "Nouvelle activité"}>
-            <form className="form compact" onSubmit={submitActivite}>
-              <Select name="type_activite_id" label="Type" items={refs.types_activites} loading={loading} />
+            <form key={editingActivity?.id ?? "new-activity"} className="form compact" onSubmit={submitActivite}>
+              <Select name="type_activite_id" label="Type" items={refs.types_activites} loading={loading} defaultValue={editingActivity?.type_activite_id ? String(editingActivity.type_activite_id) : undefined} />
               <Select name="gerant_utilisateur_id" label="Gérant assigné" items={refs.utilisateurs} optional loading={loading} />
-              <input name="code" placeholder="Code" required />
+              <input name="code" placeholder="Code" required defaultValue={editingActivity?.code ?? ""} />
               <input name="nom" placeholder="Nom de l’activité" required />
-              <input name="montant_versement" type="number" placeholder="Versement attendu" defaultValue={0} />
-              <input name="date_demarrage" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
+              <input name="montant_versement" type="number" placeholder="Versement attendu" defaultValue={editingActivity?.montant_versement ?? 0} />
+              <input name="date_demarrage" type="date" defaultValue={editingActivity?.date_demarrage?.slice(0, 10) ?? new Date().toISOString().slice(0, 10)} />
               <OptionSelect name="statut" label="Statut" defaultValue="actif" items={[{ value: "actif", label: "Actif" }, { value: "en_pause", label: "En pause" }, { value: "cede", label: "Cédé" }, { value: "cloture", label: "Clôturé" }]} loading={loading} />
               <textarea name="attributs" placeholder='Attributs JSON, ex. {"plaque":"1234CI","marque":"Yamaha"}' />
-              <button className="btn primary">Enregistrer</button>
+              <button className="btn primary" disabled={recordSubmitting || offlineMode}>{recordSubmitting && <span className="user-save-spinner" aria-hidden="true" />}{recordSubmitting ? t("saving") : editingActivity ? t("saveChanges") : t("save")}</button>
             </form>
           </Panel>
           <Panel title={t("activitiesList") ?? "Liste"}>
             <Table
                   loading={loading}
                   heads={["Code", "Nom", "Type", "Gérant", t("installments"), "Statut"]} rows={activites.map((a) => [a.code, a.nom, a.type_activite?.nom ?? "-", a.gerant?.nom ?? "-", money(a.montant_versement), pill(a.statut)])} />
+          </Panel>
+          <Panel title={t("actions")}>
+            <Table loading={loading} heads={["Code", "Nom", t("actions")]} rows={activites.map((a) => [a.code, a.nom, can("gerer-les-activites") && !offlineMode ? <ActionGroup key={a.id}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingActivity(a)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("activites", a.id)} /></ActionGroup> : "-"])} />
           </Panel>
         </Grid>
       </>;
@@ -976,19 +1044,22 @@ export default function Home() {
         <PageTitle title={t("installments")} subtitle={t("installmentsSubtitle")} action={<button className="btn gold" onClick={genererEcheances}>Générer la semaine</button>} />
         <Grid>
           <Panel title="Nouveau versement">
-            <form className="form compact" onSubmit={(e) => submitTransaction(e, "revenu")}>
+            <form key={editingTransaction?.id ?? "new-revenue"} className="form compact" onSubmit={(e) => submitTransaction(e, "revenu")}>
               <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
               <Select name="categorie_id" label="Catégorie" items={refs.categories_transactions.filter((c) => c.nature === "revenu")} loading={loading} />
               <Select name="echeance_id" label="Échéance liée" items={echeances.map((e) => ({ id: e.id, nom: `${e.activite?.code ?? "Activité"} · ${date(e.debut_periode)}` }))} optional loading={loading} />
-              <input name="montant" type="number" placeholder="Montant" required />
-              <input name="date_transaction" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
+              <input name="montant" type="number" placeholder="Montant" required defaultValue={editingTransaction?.montant ?? ""} />
+              <input name="date_transaction" type="date" defaultValue={editingTransaction?.date_transaction?.slice(0, 10) ?? new Date().toISOString().slice(0, 10)} />
               <PaymentSelect loading={loading} />
               <input name="justificatif" type="file" accept=".jpg,.jpeg,.png,.pdf" />
               <textarea name="note" placeholder="Note ou référence du reçu" />
-              <button className="btn primary">Enregistrer</button>
+              <button className="btn primary" disabled={recordSubmitting || offlineMode}>{recordSubmitting && <span className="user-save-spinner" />}{recordSubmitting ? t("saving") : editingTransaction ? t("saveChanges") : t("save")}</button>
+              {editingTransaction && <button className="btn" type="button" onClick={() => setEditingTransaction(null)}>{t("cancel")}</button>}
             </form>
           </Panel>
           <Panel title={t("deadlines")}>
+            <h4>{t("history")}</h4>
+            <Table loading={loading} heads={["Date", t("activities"), "Montant", t("actions")]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", money(trx.montant), can("gerer-les-transactions") && !offlineMode ? <ActionGroup key={trx.id}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingTransaction(trx)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("transactions", trx.id)} /></ActionGroup> : "-"])} />
             <Table
                   loading={loading}
                   heads={[t("activities"), "Période", "Attendu", "Payé", "Statut"]} rows={echeances.map((e) => [e.activite?.nom ?? "-", `${date(e.debut_periode)} - ${date(e.fin_periode)}`, money(e.montant_attendu), money(e.montant_paye), pill(e.statut)])} />
@@ -1002,21 +1073,23 @@ export default function Home() {
         <PageTitle title={t("expenses")} subtitle={t("expensesSubtitle")} />
         <Grid>
           <Panel title="Nouvelle dépense">
-            <form className="form compact" onSubmit={(e) => submitTransaction(e, "decaissement")}>
+            <form key={editingTransaction?.id ?? "new-expense"} className="form compact" onSubmit={(e) => submitTransaction(e, "decaissement")}>
               <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
               <Select name="categorie_id" label="Catégorie" items={refs.categories_transactions.filter((c) => c.nature === "decaissement")} loading={loading} />
-              <input name="montant" type="number" placeholder="Montant" required />
-              <input name="date_transaction" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
+              <input name="montant" type="number" placeholder="Montant" required defaultValue={editingTransaction?.montant ?? ""} />
+              <input name="date_transaction" type="date" defaultValue={editingTransaction?.date_transaction?.slice(0, 10) ?? new Date().toISOString().slice(0, 10)} />
               <PaymentSelect loading={loading} />
               <input name="justificatif" type="file" accept=".jpg,.jpeg,.png,.pdf" />
               <textarea name="note" placeholder="Motif, fournisseur ou commentaire" />
-              <button className="btn primary">Enregistrer</button>
+              <button className="btn primary" disabled={recordSubmitting || offlineMode}>{recordSubmitting && <span className="user-save-spinner" />}{recordSubmitting ? t("saving") : editingTransaction ? t("saveChanges") : t("save")}</button>
+              {editingTransaction && <button className="btn" type="button" onClick={() => setEditingTransaction(null)}>{t("cancel")}</button>}
             </form>
           </Panel>
           <Panel title={t("history")}>
+            <Table loading={loading} heads={["Date", t("activities"), "Montant", t("actions")]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", money(trx.montant), can("gerer-les-transactions") && !offlineMode ? <ActionGroup key={`manage-${trx.id}`}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingTransaction(trx)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("transactions", trx.id)} /></ActionGroup> : "-"])} />
             <Table
                   loading={loading}
-                  heads={["Date", t("activities"), "Catégorie", "Montant", "Statut", "Actions"]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", trx.categorie?.nom ?? "-", money(trx.montant), pill(trx.statut_validation ?? "valide"), trx.statut_validation === "en_attente" ? <ActionGroup key={trx.id}><button onClick={() => void validerTransaction(trx.id, "valide")}>Valider</button><button onClick={() => void validerTransaction(trx.id, "rejete")}>Rejeter</button></ActionGroup> : trx.mode_paiement])} />
+                  heads={["Date", t("activities"), "Catégorie", "Montant", "Statut", "Actions"]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", trx.categorie?.nom ?? "-", money(trx.montant), pill(trx.statut_validation ?? "valide", t(trx.statut_validation ?? "valide")), trx.statut_validation === "en_attente" ? (can("valider-des-transactions") && !offlineMode ? <ActionGroup key={trx.id}><button onClick={() => void validerTransaction(trx.id, "valide")}>Valider</button><button onClick={() => void validerTransaction(trx.id, "rejete")}>Rejeter</button></ActionGroup> : pill("en_attente", t("en_attente"))) : trx.mode_paiement])} />
           </Panel>
         </Grid>
       </>;
@@ -1027,15 +1100,17 @@ export default function Home() {
         <PageTitle title={t("inventory")} subtitle={t("inventorySubtitle")} />
         <Grid>
           <Panel title={t("newArticle") ?? "Nouvel article"}>
-            <form className="form compact" onSubmit={submitArticle}>
+            <form key={editingArticle?.id ?? "new-article"} className="form compact" onSubmit={submitArticle}>
+              <Table loading={loading} heads={["Article", t("activities"), t("actions")]} rows={articles.map((a) => [a.nom, a.activite?.nom ?? "-", can("gerer-l-inventaire") && !offlineMode ? <ActionGroup key={a.id}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingArticle(a)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("inventaire", a.id)} /></ActionGroup> : "-"])} />
               <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
-              <input name="nom" placeholder="Nom" required />
-              <OptionSelect name="type_article" label="Type article" defaultValue="bien_durable" items={[{ value: "bien_durable", label: "Bien durable" }, { value: "stock_consommable", label: "Stock consommable" }, { value: "cheptel", label: "Cheptel" }]} loading={loading} />
+              <input name="nom" placeholder="Nom" required defaultValue={editingArticle?.nom ?? ""} />
+              <OptionSelect name="type_article" label="Type article" defaultValue={editingArticle?.type_article ?? "bien_durable"} items={[{ value: "bien_durable", label: "Bien durable" }, { value: "stock_consommable", label: "Stock consommable" }, { value: "cheptel", label: "Cheptel" }]} loading={loading} />
               <input name="quantite" type="number" placeholder="Quantité" defaultValue={1} />
               <input name="unite" placeholder="Unité" defaultValue="unite" />
-              <input name="valeur_unitaire" type="number" placeholder="Valeur unitaire" defaultValue={0} />
+              <input name="valeur_unitaire" type="number" placeholder="Valeur unitaire" defaultValue={editingArticle?.valeur_unitaire ?? 0} />
               <input name="seuil_alerte" type="number" placeholder="Seuil d’alerte" />
-              <button className="btn primary">Enregistrer</button>
+              <button className="btn primary" disabled={recordSubmitting || offlineMode}>{recordSubmitting && <span className="user-save-spinner" />}{recordSubmitting ? t("saving") : editingArticle ? t("saveChanges") : t("save")}</button>
+              {editingArticle && <button className="btn" type="button" onClick={() => setEditingArticle(null)}>{t("cancel")}</button>}
             </form>
           </Panel>
           <Panel title={t("stockMovement") ?? "Mouvement de stock"}>
@@ -1983,7 +2058,7 @@ function OptionSelect({ name, label, items, defaultValue = "", loading = false }
   />;
 }
 
-function PaymentSelect({ loading = false }: { loading?: boolean }) {
+function PaymentSelect({ loading = false, defaultValue }: { loading?: boolean; defaultValue?: string }) {
   return <ReactSelect
     className="koue-multi-select"
     classNamePrefix="koue-select"
@@ -2010,9 +2085,9 @@ function formatUserSaveError(message: string, translate?: (key: Parameters<typeo
   return message;
 }
 
-function pill(value: string) {
+function pill(value: string, label = value.replaceAll("_", " ")) {
   const cls = ["paye", "actif", "revenu", "valide"].includes(value) ? "green" : ["en_retard", "impaye", "rejete"].includes(value) ? "red" : "gold";
-  return <span className={`pill ${cls}`}>{value.replaceAll("_", " ")}</span>;
+  return <span className={`pill ${cls}`}>{label}</span>;
 }
 
 function UserStatusPill({ status, labels }: { status: string; labels: { active: string; inactive: string; suspended: string } }) {

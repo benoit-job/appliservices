@@ -25,6 +25,7 @@ class InventaireController extends ApiController
     public function store(Request $request): JsonResponse
     {
         $article = ArticleInventaire::create($this->validerArticle($request));
+        $this->historiser($request, 'articles_inventaire', $article->id, 'creer', null, $article->toArray());
         $this->auditer($request, 'creer', 'articles_inventaire', $article->id, $article->toArray());
 
         return $this->ok(['donnees' => $article->load('activite')], 'Article d’inventaire créé.', 201);
@@ -32,10 +33,23 @@ class InventaireController extends ApiController
 
     public function update(Request $request, ArticleInventaire $article): JsonResponse
     {
+        $avant = $article->toArray();
         $article->update($this->validerArticle($request));
-        $this->auditer($request, 'modifier', 'articles_inventaire', $article->id, $article->toArray());
+        $apres = $article->refresh()->toArray();
+        $this->historiser($request, 'articles_inventaire', $article->id, 'modifier', $avant, $apres);
+        $this->auditer($request, 'modifier', 'articles_inventaire', $article->id, ['avant' => $avant, 'apres' => $apres]);
 
-        return $this->ok(['donnees' => $article->refresh()->load('activite')], 'Article d’inventaire modifié.');
+        return $this->ok(['donnees' => $article->load('activite')], 'Article d’inventaire modifié.');
+    }
+
+    public function destroy(Request $request, ArticleInventaire $article): JsonResponse
+    {
+        $avant = $article->toArray();
+        $article->delete();
+        $this->historiser($request, 'articles_inventaire', $article->id, 'supprimer', $avant, null);
+        $this->auditer($request, 'supprimer', 'articles_inventaire', $article->id, ['avant' => $avant]);
+
+        return $this->ok(message: 'Article d’inventaire archivé.');
     }
 
     public function mouvement(Request $request, ArticleInventaire $article): JsonResponse
@@ -69,6 +83,7 @@ class InventaireController extends ApiController
         $mouvements = [];
 
         foreach ($articles as $selectedArticle) {
+            $avant = $selectedArticle->toArray();
             $mouvements[] = $selectedArticle->mouvements()->create([
                 ...$donnees,
                 'saisi_par' => $request->user()->id,
@@ -80,6 +95,8 @@ class InventaireController extends ApiController
                 'ajustement' => (float) $donnees['quantite'],
             };
             $selectedArticle->update(['quantite' => $nouvelleQuantite]);
+            $apres = $selectedArticle->refresh()->toArray();
+            $this->historiser($request, 'articles_inventaire', $selectedArticle->id, 'mouvement', $avant, $apres);
         }
 
         $this->auditer($request, 'mouvement', 'articles_inventaire', $article->id, $donnees);

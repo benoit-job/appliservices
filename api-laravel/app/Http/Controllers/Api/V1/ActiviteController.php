@@ -35,6 +35,7 @@ class ActiviteController extends ApiController
     {
         $donnees = $this->valider($request);
         $activite = Activite::create($donnees);
+        $this->historiser($request, 'activites', $activite->id, 'creer', null, $activite->toArray());
         $this->auditer($request, 'creer', 'activites', $activite->id, $donnees);
 
         return $this->ok(['donnees' => $activite->load('typeActivite')], 'Activité créée.', 201);
@@ -42,17 +43,22 @@ class ActiviteController extends ApiController
 
     public function update(Request $request, Activite $activite): JsonResponse
     {
+        $avant = $activite->toArray();
         $donnees = $this->valider($request, $activite->id);
         $activite->update($donnees);
-        $this->auditer($request, 'modifier', 'activites', $activite->id, $donnees);
+        $apres = $activite->refresh()->toArray();
+        $this->historiser($request, 'activites', $activite->id, 'modifier', $avant, $apres);
+        $this->auditer($request, 'modifier', 'activites', $activite->id, ['avant' => $avant, 'apres' => $apres]);
 
-        return $this->ok(['donnees' => $activite->refresh()->load('typeActivite')], 'Activité modifiée.');
+        return $this->ok(['donnees' => $activite->load('typeActivite')], 'Activité modifiée.');
     }
 
     public function destroy(Request $request, Activite $activite): JsonResponse
     {
+        $avant = $activite->toArray();
         $activite->delete();
-        $this->auditer($request, 'supprimer', 'activites', $activite->id);
+        $this->historiser($request, 'activites', $activite->id, 'supprimer', $avant, null);
+        $this->auditer($request, 'supprimer', 'activites', $activite->id, ['avant' => $avant]);
 
         return $this->ok(message: 'Activité archivée.');
     }

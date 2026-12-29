@@ -61,6 +61,7 @@ Route::prefix('v1')->group(function () {
         Route::get('inventaire', [InventaireController::class, 'index'])->middleware('permission:voir-inventaire|gerer-l-inventaire');
         Route::post('inventaire', [InventaireController::class, 'store'])->middleware('permission:gerer-l-inventaire');
         Route::put('inventaire/{article}', [InventaireController::class, 'update'])->middleware('permission:gerer-l-inventaire');
+        Route::delete('inventaire/{article}', [InventaireController::class, 'destroy'])->middleware('permission:gerer-l-inventaire');
         Route::post('inventaire/{article}/mouvements', [InventaireController::class, 'mouvement'])->middleware('permission:gerer-l-inventaire');
         Route::get('inventaire/{article}/mouvements', [InventaireController::class, 'mouvements'])->middleware('permission:voir-inventaire|gerer-l-inventaire');
 

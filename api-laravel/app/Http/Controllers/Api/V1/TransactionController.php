@@ -14,6 +14,8 @@ use Illuminate\Validation\Rule;
 
 class TransactionController extends ApiController
 {
+    private const SEUIL_VALIDATION_DEPENSE = 100000;
+
     public function index(Request $request): JsonResponse
     {
         $transactions = Transaction::with(['activite:id,nom,code', 'categorie:id,nom,nature', 'auteur:id,nom'])
@@ -56,7 +58,7 @@ class TransactionController extends ApiController
             $donnees['justificatif_path'] = $request->file('justificatif')->store('justificatifs', 'public');
         }
 
-        if ($donnees['type'] === 'decaissement' && (float) $donnees['montant'] >= 100000) {
+        if ($donnees['type'] === 'decaissement' && (float) $donnees['montant'] >= self::SEUIL_VALIDATION_DEPENSE) {
             $donnees['statut_validation'] = 'en_attente';
         }
 
@@ -77,15 +79,25 @@ class TransactionController extends ApiController
             $this->recalculerEcheance($transaction->echeance_id);
         }
 
-        $this->auditer($request, 'creer', 'transactions', $transaction->id, $donnees);
+        $this->historiser($request, 'transactions', $transaction->id, 'creer', null, $transaction->toArray());
+        $this->auditer($request, 'creer', 'transactions', $transaction->id, $transaction->toArray());
 
         return $this->ok(['donnees' => $transaction->load(['activite', 'categorie'])], 'Transaction enregistrée.', 201);
     }
 
     public function update(Request $request, Transaction $transaction): JsonResponse
     {
+        $avant = $transaction->toArray();
         $ancienEcheanceId = $transaction->echeance_id;
         $donnees = $this->validerDonnees($request);
+        if ($transaction->statut_validation === 'en_attente' && $donnees['type'] !== 'decaissement') {
+            return $this->erreur('Une dépense en attente ne peut pas être convertie en revenu avant sa validation.', 409);
+        }
+        if ($donnees['type'] === 'decaissement' && (float) $donnees['montant'] >= self::SEUIL_VALIDATION_DEPENSE) {
+            $donnees['statut_validation'] = 'en_attente';
+            $donnees['valide_par'] = null;
+            $donnees['valide_le'] = null;
+        }
         $transaction->update($donnees);
 
         if ($ancienEcheanceId) {
@@ -95,17 +107,31 @@ class TransactionController extends ApiController
             $this->recalculerEcheance($transaction->echeance_id);
         }
 
-        $this->auditer($request, 'modifier', 'transactions', $transaction->id, $donnees);
+        $apres = $transaction->refresh()->toArray();
+        $this->historiser($request, 'transactions', $transaction->id, 'modifier', $avant, $apres);
+        $this->auditer($request, 'modifier', 'transactions', $transaction->id, ['avant' => $avant, 'apres' => $apres]);
 
         return $this->ok(['donnees' => $transaction->refresh()->load(['activite', 'categorie'])], 'Transaction modifiée.');
     }
 
     public function valider(Request $request, Transaction $transaction): JsonResponse
     {
+        $roleHasPermission = $request->user()?->role?->permissions()
+            ->where('slug', 'valider-des-transactions')
+            ->exists() ?? false;
+        if (! $roleHasPermission) {
+            return $this->erreur('Votre rôle ne peut pas valider les dépenses.', 403);
+        }
+
+        if ($transaction->type !== 'decaissement' || $transaction->statut_validation !== 'en_attente') {
+            return $this->erreur('Seules les dépenses en attente peuvent être validées ou rejetées.', 409);
+        }
+
         $donnees = $request->validate([
             'statut_validation' => ['required', Rule::in(['valide', 'rejete'])],
         ]);
 
+        $avant = $transaction->toArray();
         $transaction->update([
             'statut_validation' => $donnees['statut_validation'],
             'valide_par' => $request->user()->id,
@@ -116,19 +142,23 @@ class TransactionController extends ApiController
             $this->recalculerEcheance($transaction->echeance_id);
         }
 
-        $this->auditer($request, $donnees['statut_validation'], 'transactions', $transaction->id);
+        $apres = $transaction->refresh()->toArray();
+        $this->historiser($request, 'transactions', $transaction->id, $donnees['statut_validation'], $avant, $apres);
+        $this->auditer($request, $donnees['statut_validation'], 'transactions', $transaction->id, ['avant' => $avant, 'apres' => $apres]);
 
         return $this->ok(['donnees' => $transaction->refresh()], 'Validation enregistrée.');
     }
 
     public function destroy(Request $request, Transaction $transaction): JsonResponse
     {
+        $avant = $transaction->toArray();
         $echeanceId = $transaction->echeance_id;
         $transaction->delete();
+        $this->historiser($request, 'transactions', $transaction->id, 'supprimer', $avant, null);
         if ($echeanceId) {
             $this->recalculerEcheance($echeanceId);
         }
-        $this->auditer($request, 'supprimer', 'transactions', $transaction->id);
+        $this->auditer($request, 'supprimer', 'transactions', $transaction->id, ['avant' => $avant]);
 
         return $this->ok(message: 'Transaction archivée.');
     }
