@@ -60,12 +60,20 @@ php artisan koue:generer-echeances
 php artisan koue:actualiser-alertes
 ```
 
-Le planificateur Laravel est défini dans `routes/console.php` (échéances le lundi à 06:00, alertes toutes les heures). Pour le faire tourner en continu en local, ouvre un autre terminal :
+Le planificateur Laravel est défini dans `routes/console.php` (génération quotidienne à 06:00 selon la fréquence de chaque activité, alertes toutes les heures). Les dates utilisent `APP_TIMEZONE` (par défaut `Africa/Sao_Tome`). Pour le faire tourner en continu en local, ouvre un autre terminal :
 
 ```bash
 cd api-laravel
 php artisan schedule:work
 ```
+
+Sur un hébergement Linux/cPanel, configure une tâche cron qui lance Laravel chaque minute (remplace le chemin du projet et celui du PHP CLI par ceux fournis par l'hébergeur) :
+
+```cron
+* * * * * cd /chemin/absolu/vers/api-laravel && /usr/bin/php artisan schedule:run >> /dev/null 2>&1
+```
+
+Vérifie les tâches reconnues avec `php artisan schedule:list`. La génération est idempotente : le cron peut relancer la commande sans créer deux échéances pour la même activité et la même période. Les dates utilisent `APP_TIMEZONE` (par défaut `Africa/Sao_Tome`).
 
 ## Lancer le web
 

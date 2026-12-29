@@ -2,17 +2,17 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Models\Activite;
 use App\Models\EcheanceVersement;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Services\EcheanceVersementService;
 
 class EcheanceVersementController extends ApiController
 {
     public function index(Request $request): JsonResponse
     {
-        $this->actualiserRetards();
+        app(EcheanceVersementService::class)->actualiserRetards();
 
         return $this->ok([
             'donnees' => EcheanceVersement::with('activite:id,nom,code,montant_versement')
@@ -27,46 +27,21 @@ class EcheanceVersementController extends ApiController
 
     public function generer(Request $request): JsonResponse
     {
-        $debut = $request->date('debut_periode')
-            ? CarbonImmutable::parse($request->date('debut_periode'))->startOfWeek()
-            : CarbonImmutable::now()->startOfWeek();
-        $fin = $debut->endOfWeek();
-        $nombre = 0;
-
-        Activite::with('typeActivite')
-            ->where('statut', 'actif')
-            ->where('montant_versement', '>', 0)
-            ->whereHas('typeActivite', fn ($q) => $q->where('a_versement_recurrent', true))
-            ->each(function (Activite $activite) use ($debut, $fin, &$nombre) {
-                EcheanceVersement::firstOrCreate([
-                    'activite_id' => $activite->id,
-                    'debut_periode' => $debut->toDateString(),
-                    'fin_periode' => $fin->toDateString(),
-                ], [
-                    'montant_attendu' => $activite->montant_versement,
-                    'montant_paye' => 0,
-                    'statut' => 'a_venir',
-                ]);
-                $nombre++;
-            });
+        $donnees = $request->validate(['debut_periode' => ['nullable', 'date']]);
+        $date = isset($donnees['debut_periode'])
+            ? CarbonImmutable::parse($donnees['debut_periode'], config('app.timezone'))
+            : CarbonImmutable::now(config('app.timezone'));
+        $resultat = app(EcheanceVersementService::class)->genererPourDate($date);
 
         $this->auditer($request, 'generer', 'echeances_versements', null, [
-            'debut_periode' => $debut->toDateString(),
-            'fin_periode' => $fin->toDateString(),
+            'date' => $date->toDateString(),
+            ...$resultat,
         ]);
 
-        return $this->ok(['nombre' => $nombre], 'Échéances générées.');
-    }
-
-    private function actualiserRetards(): void
-    {
-        EcheanceVersement::where('statut', '!=', 'paye')
-            ->whereDate('fin_periode', '<', now()->toDateString())
-            ->get()
-            ->each(function (EcheanceVersement $echeance) {
-                $echeance->update([
-                    'statut' => (float) $echeance->montant_paye > 0 ? 'partiel' : 'en_retard',
-                ]);
-            });
+        return $this->ok([
+            'nombre' => $resultat['creees'],
+            'deja_existantes' => $resultat['existantes'],
+            'ignorees' => $resultat['ignorees'],
+        ], 'Échéances contrôlées.');
     }
 }

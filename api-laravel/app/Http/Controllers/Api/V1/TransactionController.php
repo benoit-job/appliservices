@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Models\EcheanceVersement;
 use App\Models\Activite;
 use App\Models\Transaction;
+use App\Services\EcheanceVersementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Database\QueryException;
@@ -111,6 +112,10 @@ class TransactionController extends ApiController
             'valide_le' => now(),
         ]);
 
+        if ($transaction->type === 'revenu' && $transaction->echeance_id) {
+            $this->recalculerEcheance($transaction->echeance_id);
+        }
+
         $this->auditer($request, $donnees['statut_validation'], 'transactions', $transaction->id);
 
         return $this->ok(['donnees' => $transaction->refresh()], 'Validation enregistrée.');
@@ -166,26 +171,8 @@ class TransactionController extends ApiController
     private function recalculerEcheance(int $echeanceId): void
     {
         $echeance = EcheanceVersement::find($echeanceId);
-        if (!$echeance) {
-            return;
+        if ($echeance) {
+            app(EcheanceVersementService::class)->recalculer($echeance);
         }
-
-        $paye = (float) Transaction::where('echeance_id', $echeanceId)
-            ->where('type', 'revenu')
-            ->where('statut_validation', 'valide')
-            ->sum('montant');
-
-        $statut = match (true) {
-            $paye >= (float) $echeance->montant_attendu => 'paye',
-            $paye > 0 && $echeance->fin_periode->isPast() => 'partiel',
-            $paye > 0 => 'partiel',
-            $echeance->fin_periode->isPast() => 'en_retard',
-            default => 'a_venir',
-        };
-
-        $echeance->update([
-            'montant_paye' => $paye,
-            'statut' => $statut,
-        ]);
     }
 }

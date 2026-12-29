@@ -3,8 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Models\ArticleInventaire;
-use App\Models\EcheanceVersement;
 use App\Models\Notification;
+use App\Services\EcheanceVersementService;
 use Illuminate\Console\Command;
 
 class ActualiserAlertes extends Command
@@ -15,24 +15,14 @@ class ActualiserAlertes extends Command
 
     public function handle(): int
     {
-        $retards = 0;
-
-        EcheanceVersement::where('statut', '!=', 'paye')
-            ->whereDate('fin_periode', '<', now()->toDateString())
-            ->with('activite:id,nom,code')
-            ->get()
-            ->each(function (EcheanceVersement $echeance) use (&$retards) {
-                $statut = (float) $echeance->montant_paye > 0 ? 'partiel' : 'en_retard';
-                if ($echeance->statut !== $statut) {
-                    $echeance->update(['statut' => $statut]);
-                    Notification::firstOrCreate([
-                        'titre' => 'Retard de versement',
-                        'message' => "{$echeance->activite?->code} - {$echeance->activite?->nom} est en retard de versement.",
-                        'type_notification' => 'retard',
-                    ]);
-                    $retards++;
-                }
-            });
+        $echeancesEnRetard = app(EcheanceVersementService::class)->actualiserRetards();
+        foreach ($echeancesEnRetard as $echeance) {
+            Notification::firstOrCreate([
+                'titre' => 'Retard de versement',
+                'message' => "{$echeance->activite?->code} - {$echeance->activite?->nom} : échéance du {$echeance->debut_periode->format('d/m/Y')} au {$echeance->fin_periode->format('d/m/Y')} en retard.",
+                'type_notification' => 'retard',
+            ]);
+        }
 
         ArticleInventaire::whereNotNull('seuil_alerte')
             ->whereColumn('quantite', '<=', 'seuil_alerte')
@@ -46,7 +36,7 @@ class ActualiserAlertes extends Command
                 ]);
             });
 
-        $this->info("Alertes de retard actualisées : {$retards}");
+        $this->info("Alertes de retard actualisées : {$echeancesEnRetard->count()}");
 
         return self::SUCCESS;
     }
