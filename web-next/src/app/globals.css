@@ -1794,6 +1794,63 @@ tr:last-child td {
   box-shadow: 0 0 0 3px rgba(7, 87, 166, 0.1);
 }
 
+.koue-multi-select {
+  min-width: 0;
+  width: 100%;
+  font-family: var(--app-font);
+  font-size: 13px;
+}
+
+.koue-multi-select .koue-select__control {
+  min-height: 44px;
+  border-color: var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  font-family: var(--app-font);
+}
+
+.koue-multi-select .koue-select__control:hover,
+.koue-multi-select .koue-select__control--is-focused {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent);
+}
+
+.koue-multi-select .koue-select__multi-value {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue) 12%, var(--surface));
+}
+
+.koue-multi-select .koue-select__multi-value__label,
+.koue-multi-select .koue-select__input-container,
+.koue-multi-select .koue-select__single-value {
+  color: var(--text);
+  font-family: var(--app-font);
+}
+
+.koue-multi-select .koue-select__menu {
+  z-index: 40;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--app-font);
+}
+
+.koue-multi-select .koue-select__option--is-focused {
+  background: color-mix(in srgb, var(--blue) 10%, var(--surface));
+  color: var(--text);
+}
+
+.koue-multi-select .koue-select__option--is-selected {
+  background: var(--blue);
+  color: white;
+}
+
+.koue-dt-filter {
+  min-width: 190px;
+}
+
 .chart-filter-apply {
   height: 38px;
   padding: 0 18px;

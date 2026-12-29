@@ -24,12 +24,14 @@ class Activite extends Model
         'montant_versement',
         'date_demarrage',
         'statut',
+        'select_values',
     ];
 
     protected $casts = [
         'attributs' => 'array',
         'montant_versement' => 'decimal:2',
         'date_demarrage' => 'date',
+        'select_values' => 'array',
     ];
 
     public function typeActivite(): BelongsTo

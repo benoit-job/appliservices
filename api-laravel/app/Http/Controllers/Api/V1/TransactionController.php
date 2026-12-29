@@ -14,7 +14,9 @@ class TransactionController extends ApiController
     {
         $transactions = Transaction::with(['activite:id,nom,code', 'categorie:id,nom,nature', 'auteur:id,nom'])
             ->when($request->filled('type'), fn ($q) => $q->where('type', $request->string('type')))
-            ->when($request->filled('activite_id'), fn ($q) => $q->where('activite_id', $request->integer('activite_id')))
+            ->when($request->filled('activite_id'), fn ($q) => $q->where(fn ($activity) => $activity
+                ->where('activite_id', $request->integer('activite_id'))
+                ->orWhereJsonContains('select_values->activite_id', (string) $request->integer('activite_id'))))
             ->when($request->filled('debut'), fn ($q) => $q->whereDate('date_transaction', '>=', $request->date('debut')))
             ->when($request->filled('fin'), fn ($q) => $q->whereDate('date_transaction', '<=', $request->date('fin')))
             ->latest('date_transaction')
@@ -96,6 +98,7 @@ class TransactionController extends ApiController
 
     private function validerDonnees(Request $request): array
     {
+        $this->normaliserSelectsMultiples($request, ['activite_id', 'categorie_id', 'type', 'echeance_id', 'mode_paiement']);
         return $request->validate([
             'activite_id' => ['required', 'exists:activites,id'],
             'categorie_id' => ['nullable', 'exists:categories_transactions,id'],
@@ -106,6 +109,7 @@ class TransactionController extends ApiController
             'date_transaction' => ['required', 'date'],
             'justificatif' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
             'note' => ['nullable', 'string'],
+            'select_values' => ['nullable', 'array'],
         ]);
     }
 

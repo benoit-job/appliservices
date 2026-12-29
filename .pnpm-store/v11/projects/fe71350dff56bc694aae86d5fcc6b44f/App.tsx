@@ -1,0 +1,2734 @@
+import { ComponentProps, createContext, isValidElement, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Alert,
+  ActivityIndicator,
+  Animated,
+  Image,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ImagePicker from "expo-image-picker";
+import { MultiSelect } from "react-native-element-dropdown";
+import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
+import { type Language, getTranslation } from "./translations";
+import { api, clearToken, getToken, login, setToken } from "./src/api/client";
+import { ChartFiltersBar } from "./src/components/ChartFilters";
+import { ChartGrid } from "./src/components/ChartPanel";
+import { ThemePicker } from "./src/components/ThemePicker";
+import { AppText as Text, AppTextInput as TextInput, DEFAULT_FONT_ID, FONT_STORAGE_KEY, fonts, GlobalTypography, useAppFontFamily, type FontId } from "./src/components/GlobalTypography";
+import { enqueueOperation, flushQueue, getQueue } from "./src/storage/offlineQueue";
+import { ChartFilters, defaultChartFilters, filtersToQuery, Graphique } from "./src/types/charts";
+import { createAppStyles, type AppStyles } from "./createAppStyles";
+import { DEFAULT_THEME_ID, THEME_STORAGE_KEY, getTheme, type ThemeColors, type ThemeId } from "./themes";
+
+type Permission = { id: number; nom: string; slug: string; roles?: Role[] };
+type Role = { id: number; nom: string; slug?: string; description?: string; permissions?: Permission[] };
+type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; role?: { nom: string }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
+type Reference = { id: number; nom: string; code?: string; nature?: string };
+type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
+type TypeActivite = { id: number; nom: string; slug?: string; frequence_versement: string; a_versement_recurrent: boolean; actif: boolean; activites_count?: number };
+type Activite = { id: number; type_activite_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; type_activite?: { nom: string }; gerant?: { nom: string; email: string } };
+type Transaction = { id: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; statut_validation?: string; activite?: { nom: string; code: string }; categorie?: { nom: string } };
+type Echeance = { id: number; statut: string; debut_periode?: string; fin_periode?: string; montant_attendu: string | number; montant_paye: string | number; activite?: { code: string; nom: string } };
+type Article = { id: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; activite?: { nom: string; code: string } };
+type NotificationItem = { id: number; titre: string; message: string; type_notification: string; lu: boolean };
+type AuditLog = { id: number; action: string; entite: string; entite_id?: number; created_at?: string; utilisateur?: { nom: string; email: string } };
+type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
+type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
+type Parametre = { cle: string; valeur: string; description?: string };
+type Dashboard = { resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] };
+
+const routes = [
+  ["tableau-bord", "dashboard"],
+  ["vue-ensemble", "overview"],
+  ["activites", "activities"],
+  ["versements", "installments"],
+  ["depenses", "expenses"],
+  ["inventaire", "inventory"],
+  ["rapports", "reports"],
+  ["types-activites", "typeActivities"],
+  ["utilisateurs", "users"],
+  ["audit", "audit"],
+  ["infos", "infos"],
+  ["parametres", "settings"],
+] as const;
+
+type RouteKey = (typeof routes)[number][0] | "roles" | "permissions" | "notifications" | "info-plateforme" | "info-compte";
+const linear = (value: number) => value;
+const today = () => new Date().toISOString().slice(0, 10);
+const defaultTheme = getTheme(DEFAULT_THEME_ID);
+const defaultAppStyles = createAppStyles(defaultTheme.colors);
+const AppThemeContext = createContext<{ styles: AppStyles; colors: ThemeColors }>({
+  styles: defaultAppStyles,
+  colors: defaultTheme.colors,
+});
+const AppLocaleContext = createContext<{ lang: Language; t: (key: string) => string; loading: boolean }>({
+  lang: "fr",
+  t: (key) => getTranslation("fr", key),
+  loading: false,
+});
+
+function useAppTheme() {
+  return useContext(AppThemeContext);
+}
+
+function useAppLocale() {
+  return useContext(AppLocaleContext);
+}
+const statusOptions = [
+  { id: "actif", nom: "Actif" },
+  { id: "en_pause", nom: "En pause" },
+  { id: "cede", nom: "Cede" },
+  { id: "cloture", nom: "Cloture" },
+];
+const userStatusOptions = [
+  { id: "actif", nom: "Actif" },
+  { id: "suspendu", nom: "Suspendu" },
+  { id: "desactive", nom: "Desactive" },
+];
+const articleTypeOptions = [
+  { id: "bien_durable", nom: "Bien durable" },
+  { id: "stock_consommable", nom: "Stock" },
+  { id: "cheptel", nom: "Cheptel" },
+];
+const movementTypeOptions = [
+  { id: "entree", nom: "Entree" },
+  { id: "sortie", nom: "Sortie" },
+  { id: "ajustement", nom: "Ajustement" },
+];
+const frequencyOptions = [
+  { id: "aucun", nom: "Aucun" },
+  { id: "journalier", nom: "Journalier" },
+  { id: "hebdomadaire", nom: "Hebdo" },
+  { id: "mensuel", nom: "Mensuel" },
+];
+const paymentOptions = [
+  { id: "especes", nom: "Especes" },
+  { id: "mobile_money", nom: "Mobile Money" },
+  { id: "banque", nom: "Banque" },
+  { id: "autre", nom: "Autre" },
+];
+
+function ZigzagMark({ color, size = 34, opacity = 1 }: { color: string; size?: number; opacity?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 40 40" opacity={opacity}>
+      <Path d="M7 8h14L11 19h15L14 31h19" fill="none" stroke={color} strokeWidth={4} strokeLinecap="square" strokeLinejoin="bevel" />
+    </Svg>
+  );
+}
+
+function LoginWatermark({ color }: { color: string }) {
+  const d = Array.from({ length: 32 }, (_, index) => {
+    const x = (index % 4) * 105 + 12;
+    const y = Math.floor(index / 4) * 105 + 14;
+    return `M${x} ${y}h38l-26 28h42l-29 28h50`;
+  }).join(" ");
+  return <Svg width="100%" height="100%" viewBox="0 0 420 840" preserveAspectRatio="xMidYMid slice"><Path d={d} fill="none" stroke={color} strokeOpacity={0.12} strokeWidth={3} strokeLinejoin="bevel" /></Svg>;
+}
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingOverlayVisible, setLoadingOverlayVisible] = useState(false);
+  const [loadingProgress, setLoadingProgress] = useState(0);
+  const [user, setUserState] = useState<User | null>(null);
+  const [route, setRoute] = useState<RouteKey>("tableau-bord");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [usersMenuOpen, setUsersMenuOpen] = useState(false);
+  
+  const [lang, setLang] = useState<Language>("fr");
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notifPopupOpen, setNotifPopupOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const t = (key: Parameters<typeof getTranslation>[1]) => getTranslation(lang, key);
+  const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME_ID);
+  const [fontId, setFontId] = useState<FontId>(DEFAULT_FONT_ID);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const loginMotion = useRef(new Animated.Value(0)).current;
+  const activeTheme = useMemo(() => getTheme(themeId), [themeId]);
+  const colors = activeTheme.colors;
+  const styles = useMemo(() => createAppStyles(colors), [colors]);
+
+  useEffect(() => {
+    if (user) return;
+    const motion = Animated.loop(Animated.sequence([
+      Animated.timing(loginMotion, { toValue: 1, duration: 10000, useNativeDriver: true }),
+      Animated.timing(loginMotion, { toValue: 0, duration: 10000, useNativeDriver: true }),
+    ]));
+    motion.start();
+    return () => motion.stop();
+  }, [loginMotion, user]);
+
+  useEffect(() => {
+    if (refreshing) {
+      setLoadingOverlayVisible(true);
+      setLoadingProgress(0);
+      const timer = setInterval(() => setLoadingProgress((value) => Math.min(95, value + 5)), 80);
+      return () => clearInterval(timer);
+    }
+    if (!loadingOverlayVisible) return;
+    setLoadingProgress(100);
+    const timer = setTimeout(() => setLoadingOverlayVisible(false), 240);
+    return () => clearTimeout(timer);
+  }, [loadingOverlayVisible, refreshing]);
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editingPlatform, setEditingPlatform] = useState(false);
+  const [profileForm, setProfileForm] = useState({ nom: "", email: "", telephone: "", statut: "actif" });
+  const [platformForm, setPlatformForm] = useState({ nom: "", slug: "", email_contact: "", telephone_contact: "", adresse: "", imageUri: "" });
+  const [dashboard, setDashboard] = useState<Dashboard>({});
+  const [vueEnsemble, setVueEnsemble] = useState<Graphique[]>([]);
+  const [chartFilters, setChartFilters] = useState<ChartFilters>(defaultChartFilters);
+  const [chartFiltersDraft, setChartFiltersDraft] = useState<ChartFilters>(defaultChartFilters);
+  const [activites, setActivites] = useState<Activite[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [echeances, setEcheances] = useState<Echeance[]>([]);
+  const [articles, setArticles] = useState<Article[]>([]);
+  const [rapport, setRapport] = useState<Rapport | null>(null);
+  const [utilisateurs, setUtilisateurs] = useState<User[]>([]);
+  const [typesActivites, setTypesActivites] = useState<TypeActivite[]>([]);
+  const [roles, setRoles] = useState<Role[]>([]);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [parametres, setParametres] = useState<Parametre[]>([]);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [showUserPassword, setShowUserPassword] = useState(false);
+  const [syncTooltip, setSyncTooltip] = useState(false);
+  const [references, setReferences] = useState<{
+    activites: Reference[];
+    categories_transactions: Reference[];
+    types_activites: TypeActivite[];
+    utilisateurs: User[];
+    roles: Role[];
+  }>({ activites: [], categories_transactions: [], types_activites: [], utilisateurs: [], roles: [] });
+  const [offlineCount, setOfflineCount] = useState(0);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [offlineLoading, setOfflineLoading] = useState(false);
+  const [email, setEmail] = useState("admin@kouemanager.local");
+  const [password, setPassword] = useState("Admin@1234");
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [montant, setMontant] = useState("");
+  const [activiteDraft, setActiviteDraft] = useState({
+    type_activite_id: "",
+    gerant_utilisateur_id: "",
+    code: "",
+    nom: "",
+    montant_versement: "0",
+    date_demarrage: today(),
+    statut: "actif",
+    attributs: "",
+  });
+  const [transactionDraft, setTransactionDraft] = useState({
+    activite_id: "",
+    categorie_id: "",
+    echeance_id: "",
+    montant: "",
+    date_transaction: today(),
+    mode_paiement: "especes",
+    note: "",
+  });
+  const [roleDraft, setRoleDraft] = useState<{ id?: number; nom: string; description: string; permissions: number[] } | null>(null);
+  const [permissionDraft, setPermissionDraft] = useState<{ id?: number; nom: string; roles: number[] } | null>(null);
+  const [articleDraft, setArticleDraft] = useState({
+    activite_id: "",
+    nom: "",
+    type_article: "bien_durable",
+    quantite: "1",
+    unite: "unite",
+    valeur_unitaire: "0",
+    seuil_alerte: "",
+  });
+  const [mouvementDraft, setMouvementDraft] = useState({
+    article_id: "",
+    type_mouvement: "entree",
+    quantite: "",
+    motif: "",
+    date_mouvement: today(),
+  });
+  const [rapportDraft, setRapportDraft] = useState({ debut: today(), fin: today() });
+  const [typeDraft, setTypeDraft] = useState({
+    nom: "",
+    slug: "",
+    frequence_versement: "aucun",
+    a_versement_recurrent: false,
+    icone: "",
+    couleur: "",
+    schema_champs: "",
+  });
+  const [userDraft, setUserDraft] = useState({
+    role_id: "",
+    nom: "",
+    email: "",
+    mot_de_passe: "",
+    telephone: "",
+    statut: "actif",
+  });
+  const [paramDrafts, setParamDrafts] = useState<Record<string, string>>({});
+  const [showRoleForm, setShowRoleForm] = useState(false);
+  const [showPermissionForm, setShowPermissionForm] = useState(false);
+  const [showUserForm, setShowUserForm] = useState(false);
+  const [searchRole, setSearchRole] = useState("");
+  const [searchPermission, setSearchPermission] = useState("");
+  const [searchUser, setSearchUser] = useState("");
+  const themed = (node: React.ReactNode) => (
+    <GlobalTypography fontId={fontId}>
+      <AppThemeContext.Provider value={{ styles, colors }}>
+        <AppLocaleContext.Provider value={{ lang, t, loading: refreshing }}>{node}</AppLocaleContext.Provider>
+      </AppThemeContext.Provider>
+    </GlobalTypography>
+  );
+
+  useEffect(() => {
+    if (user) {
+      setProfileForm({
+        nom: user.nom ?? "",
+        email: user.email ?? "",
+        telephone: user.telephone ?? "",
+        statut: user.statut ?? "actif",
+      });
+      setPlatformForm({
+        nom: user.plateforme?.nom ?? "",
+        slug: user.plateforme?.slug ?? "",
+        email_contact: user.plateforme?.email_contact ?? "",
+        telephone_contact: user.plateforme?.telephone_contact ?? "",
+        adresse: user.plateforme?.adresse ?? "",
+        imageUri: user.plateforme?.image_url ?? "",
+      });
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, []);
+
+  async function bootstrap() {
+    const savedLang = await AsyncStorage.getItem("koue_lang");
+    if (savedLang === "fr" || savedLang === "en" || savedLang === "es") setLang(savedLang);
+    const savedTheme = await AsyncStorage.getItem(THEME_STORAGE_KEY);
+    if (savedTheme) setThemeId(getTheme(savedTheme).id);
+    const savedFont = await AsyncStorage.getItem(FONT_STORAGE_KEY);
+    if (savedFont && fonts.some((font) => font.id === savedFont)) setFontId(savedFont as FontId);
+    const savedToken = await getToken();
+    if (savedToken) {
+      try {
+        const me = await api<{ utilisateur: User }>("moi");
+        setUserState(me.utilisateur);
+        await loadData();
+      } catch {
+        await clearToken();
+      }
+    }
+    setOfflineCount((await getQueue()).length);
+    setReady(true);
+  }
+
+  function changeLanguage(nextLang: Language) {
+    setLang(nextLang);
+    void AsyncStorage.setItem("koue_lang", nextLang);
+  }
+
+  function changeTheme(nextTheme: ThemeId) {
+    setThemeId(nextTheme);
+    void AsyncStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+  }
+
+  function changeFont(nextFont: FontId) {
+    setFontId(nextFont);
+    void AsyncStorage.setItem(FONT_STORAGE_KEY, nextFont);
+  }
+
+  function routeLabelKey(currentRoute: RouteKey) {
+    if (currentRoute === "roles") return "roles";
+    if (currentRoute === "permissions") return "permissions";
+    if (currentRoute === "info-plateforme" || currentRoute === "info-compte") return "infos";
+    return (routes.find((item) => item[0] === currentRoute)?.[1] as string) ?? "dashboard";
+  }
+
+  function showToast(message: string) {
+    setToast(message);
+    setTimeout(() => setToast((current) => current === message ? null : current), 3200);
+  }
+
+  async function handleLogin() {
+    if (loginSubmitting) return;
+    const startedAt = Date.now();
+    setLoginSubmitting(true);
+    try {
+      const response = await login(email, password);
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
+      await setToken(response.jeton);
+      setUserState(response.utilisateur);
+      await loadData();
+    } catch (error) {
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
+      Alert.alert("Connexion impossible", error instanceof Error ? error.message : "Erreur inconnue");
+    } finally {
+      setLoginSubmitting(false);
+    }
+  }
+
+  async function loadData() {
+    setRefreshing(true);
+    try {
+      /* Ralentissement artificiel (1.5s) */
+      await new Promise((r) => setTimeout(r, 1500));
+
+      const [home, refs] = await Promise.all([
+        api<Dashboard>("tableau-bord"),
+        api<{
+          activites: Reference[];
+          categories_transactions: Reference[];
+          types_activites: TypeActivite[];
+          utilisateurs: User[];
+          roles: Role[];
+        }>("references"),
+      ]);
+      setDashboard(home);
+      setReferences({
+        activites: refs.activites ?? [],
+        categories_transactions: refs.categories_transactions ?? [],
+        types_activites: refs.types_activites ?? [],
+        utilisateurs: refs.utilisateurs ?? [],
+        roles: refs.roles ?? [],
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function saveProfile() {
+    if (!user) return;
+
+    const payload = {
+      nom: profileForm.nom,
+      email: profileForm.email,
+      telephone: profileForm.telephone,
+      statut: profileForm.statut || "actif",
+      role_id: user.role_id ?? undefined,
+    };
+
+    await api(`utilisateurs/${user.id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    const me = await api<{ utilisateur: User }>("moi");
+    setUserState(me.utilisateur);
+    setEditingProfile(false);
+  }
+
+  async function savePlatform() {
+    if (!user?.plateforme?.id) return;
+
+    const payload = new FormData();
+    payload.append("nom", platformForm.nom);
+    payload.append("slug", platformForm.slug);
+    payload.append("email_contact", platformForm.email_contact);
+    payload.append("telephone_contact", platformForm.telephone_contact);
+    payload.append("adresse", platformForm.adresse);
+    payload.append("statut", user.plateforme.statut ?? "actif");
+    payload.append("limite_utilisateurs", String(user.plateforme.limite_utilisateurs ?? 10));
+    payload.append("limite_activites", String(user.plateforme.limite_activites ?? 25));
+    if (platformForm.imageUri) {
+      payload.append("image", { uri: platformForm.imageUri, name: "plateforme-logo.jpg", type: "image/jpeg" } as unknown as Blob);
+    }
+
+    await api(`plateformes/${user.plateforme.id}`, {
+      method: "POST",
+      body: payload,
+      headers: { "X-HTTP-Method-Override": "PUT" },
+    });
+    const me = await api<{ utilisateur: User }>("moi");
+    setUserState(me.utilisateur);
+    setEditingPlatform(false);
+  }
+
+  async function openRoute(nextRoute: RouteKey) {
+    setRoute(nextRoute);
+    setMenuOpen(false);
+    setUsersMenuOpen(false);
+    setRefreshing(true);
+    try {
+      if (nextRoute === "tableau-bord") setDashboard(await api<Dashboard>("tableau-bord"));
+      if (nextRoute === "vue-ensemble") {
+        const response = await api<{ graphiques: Graphique[]; filtres: ChartFilters }>(`graphiques/vue-ensemble?${filtersToQuery(chartFilters)}`);
+        setVueEnsemble(response.graphiques ?? []);
+      }
+      if (nextRoute === "activites") setActivites((await api<{ donnees: Activite[] }>("activites")).donnees);
+      if (nextRoute === "versements") setEcheances((await api<{ donnees: { data: Echeance[] } }>("echeances-versements")).donnees.data);
+      if (nextRoute === "depenses") setTransactions((await api<{ donnees: { data: Transaction[] } }>("transactions?type=decaissement")).donnees.data);
+      if (nextRoute === "inventaire") setArticles((await api<{ donnees: { data: Article[] } }>("inventaire")).donnees.data);
+      if (nextRoute === "rapports") setRapport((await api<{ donnees: Rapport }>("rapports/bilan")).donnees);
+      if (nextRoute === "types-activites") setTypesActivites((await api<{ donnees: TypeActivite[] }>("types-activites")).donnees);
+      if (nextRoute === "utilisateurs") setUtilisateurs((await api<{ donnees: User[] }>("utilisateurs")).donnees);
+      if (nextRoute === "roles") {
+        const res = await api<{ donnees: Role[]; permissions: Permission[] }>("roles");
+        setRoles(res.donnees);
+        setPermissions(res.permissions);
+      }
+      if (nextRoute === "permissions") {
+        const res = await api<{ donnees: Permission[]; roles: Role[] }>("permissions");
+        setPermissions(res.donnees);
+        setRoles(res.roles);
+      }
+      if (nextRoute === "notifications") setNotifications((await api<{ donnees: NotificationItem[] }>("notifications")).donnees);
+      if (nextRoute === "audit") setAuditLogs((await api<{ donnees: { data: AuditLog[] } }>("audit")).donnees.data);
+      if (nextRoute === "parametres") {
+        const response = await api<{ donnees: Parametre[] }>("parametres");
+        setParametres(response.donnees);
+        setParamDrafts(Object.fromEntries(response.donnees.map((item) => [item.cle, item.valeur ?? ""])));
+      }
+    } catch (error) {
+      Alert.alert("Chargement impossible", error instanceof Error ? error.message : "Erreur inconnue");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function submitTransactionRapide(type: "revenu" | "decaissement") {
+    const selectedActivityIds = transactionDraft.activite_id.split(",").filter(Boolean);
+    const selectedCategoryIds = transactionDraft.categorie_id.split(",").filter(Boolean);
+    const selectedDeadlineIds = transactionDraft.echeance_id.split(",").filter(Boolean);
+    const selectedPaymentMethods = transactionDraft.mode_paiement.split(",").filter(Boolean);
+    const activite = references.activites.find((item) => String(item.id) === selectedActivityIds[0]) ?? references.activites[0];
+    const categorie = references.categories_transactions.find((item) => String(item.id) === selectedCategoryIds[0])
+      ?? references.categories_transactions.find((item) => item.nature === type);
+    const amount = transactionDraft.montant || montant;
+    if (!activite || !categorie || !amount) {
+      Alert.alert("Information manquante", "Selectionnez un montant et verifiez les references.");
+      return;
+    }
+
+    const payload = {
+      activite_id: selectedActivityIds.length ? selectedActivityIds : [String(activite.id)],
+      categorie_id: selectedCategoryIds.length ? selectedCategoryIds : [String(categorie.id)],
+      type,
+      montant: amount,
+      echeance_id: selectedDeadlineIds,
+      mode_paiement: selectedPaymentMethods,
+      date_transaction: transactionDraft.date_transaction,
+      note: transactionDraft.note || undefined,
+    };
+
+    try {
+      if (offlineMode) throw new Error("offline-mode");
+      await api("transactions", { method: "POST", body: JSON.stringify(payload) });
+      setMontant("");
+      setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
+      await loadData();
+      await openRoute(type === "revenu" ? "versements" : "depenses");
+    } catch {
+      await enqueueOperation({ path: "transactions", method: "POST", payload });
+      setOfflineCount((await getQueue()).length);
+      Alert.alert(t("offline"), t("operationQueued"));
+    }
+  }
+
+  async function submitActiviteMobile() {
+    if (!activiteDraft.type_activite_id || !activiteDraft.code || !activiteDraft.nom) {
+      Alert.alert("Information manquante", "Renseignez le type, le code et le nom.");
+      return;
+    }
+
+    await api("activites", {
+      method: "POST",
+      body: JSON.stringify({
+        ...activiteDraft,
+        gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id || null,
+        attributs: parseJsonObject(activiteDraft.attributs),
+      }),
+    });
+    setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" });
+    await loadData();
+    await openRoute("activites");
+  }
+
+  async function submitArticleMobile() {
+    if (!articleDraft.activite_id || !articleDraft.nom) {
+      Alert.alert("Information manquante", "Renseignez l'activite et le nom de l'article.");
+      return;
+    }
+
+    await api("inventaire", { method: "POST", body: JSON.stringify({ ...articleDraft, attributs: {} }) });
+    setArticleDraft({ activite_id: "", nom: "", type_article: "bien_durable", quantite: "1", unite: "unite", valeur_unitaire: "0", seuil_alerte: "" });
+    await openRoute("inventaire");
+  }
+
+  async function submitMouvementMobile() {
+    const selectedArticleIds = mouvementDraft.article_id.split(",").filter(Boolean);
+    if (!selectedArticleIds.length || !mouvementDraft.quantite || !mouvementDraft.motif) {
+      Alert.alert("Information manquante", "Selectionnez l'article, la quantite et le motif.");
+      return;
+    }
+
+    const { article_id, ...payload } = mouvementDraft;
+    await api(`inventaire/${selectedArticleIds[0]}/mouvements`, { method: "POST", body: JSON.stringify({ ...payload, article_inventaire_id: selectedArticleIds }) });
+    setMouvementDraft({ article_id: "", type_mouvement: "entree", quantite: "", motif: "", date_mouvement: today() });
+    await openRoute("inventaire");
+  }
+
+  async function filtrerRapportMobile() {
+    const query = new URLSearchParams(rapportDraft).toString();
+    setRapport((await api<{ donnees: Rapport }>(`rapports/bilan?${query}`)).donnees);
+  }
+
+  async function figerRapportMobile() {
+    const query = rapport?.periode ? new URLSearchParams(rapport.periode).toString() : new URLSearchParams(rapportDraft).toString();
+    await api(`rapports/figer?${query}`, { method: "POST", body: "{}" });
+    Alert.alert("Rapport fige", "Le rapport a ete archive.");
+  }
+
+  async function submitTypeActiviteMobile() {
+    if (!typeDraft.nom) {
+      Alert.alert("Information manquante", "Renseignez le nom du type.");
+      return;
+    }
+
+    await api("types-activites", {
+      method: "POST",
+      body: JSON.stringify({
+        ...typeDraft,
+        slug: typeDraft.slug || undefined,
+        actif: true,
+        schema_champs: parseSchema(typeDraft.schema_champs),
+      }),
+    });
+    setTypeDraft({ nom: "", slug: "", frequence_versement: "aucun", a_versement_recurrent: false, icone: "", couleur: "", schema_champs: "" });
+    await loadData();
+    await openRoute("types-activites");
+  }
+
+  async function submitUtilisateurMobile() {
+    if (!userDraft.role_id || !userDraft.nom || !userDraft.email || !userDraft.mot_de_passe) {
+      Alert.alert("Information manquante", "Renseignez le role, le nom, l'email et le mot de passe.");
+      return;
+    }
+
+    await api("utilisateurs", { method: "POST", body: JSON.stringify(userDraft) });
+    setUserDraft({ role_id: "", nom: "", email: "", mot_de_passe: "", telephone: "", statut: "actif" });
+    await loadData();
+    await openRoute("utilisateurs");
+    showToast(t("userSaved"));
+  }
+
+  async function submitRoleMobile() {
+    if (!roleDraft?.nom) {
+      Alert.alert("Information manquante", "Renseignez le nom du rôle.");
+      return;
+    }
+
+    try {
+      const isEdit = Boolean(roleDraft.id);
+      if (roleDraft.id) {
+        await api(`roles/${roleDraft.id}`, { method: "PUT", body: JSON.stringify({ nom: roleDraft.nom, description: roleDraft.description, permissions: roleDraft.permissions }) });
+      } else {
+        await api("roles", { method: "POST", body: JSON.stringify({ nom: roleDraft.nom, description: roleDraft.description, permissions: roleDraft.permissions }) });
+      }
+      setRoleDraft(null);
+      await loadData();
+      showToast(t(isEdit ? "roleUpdated" : "roleCreated"));
+    } catch (error) {
+      Alert.alert("Erreur", error instanceof Error ? error.message : "Erreur lors de la sauvegarde du rôle");
+    }
+  }
+
+  async function deleteRoleMobile(id: number) {
+    Alert.alert("Confirmation", t("deleteRoleConfirm"), [
+      { text: t("cancel"), style: "cancel" },
+      {
+        text: t("delete"),
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await api(`roles/${id}`, { method: "DELETE" });
+            await loadData();
+            showToast(t("roleDeleted"));
+          } catch (error) {
+            Alert.alert("Erreur", error instanceof Error ? error.message : "Erreur lors de la suppression du rôle");
+          }
+        }
+      }
+    ]);
+  }
+
+  async function submitPermissionMobile() {
+    if (!permissionDraft?.nom) {
+      Alert.alert("Information manquante", "Renseignez le nom de la permission.");
+      return;
+    }
+
+    try {
+      const isEdit = Boolean(permissionDraft.id);
+      if (permissionDraft.id) {
+        await api(`permissions/${permissionDraft.id}`, { method: "PUT", body: JSON.stringify({ nom: permissionDraft.nom, roles: permissionDraft.roles }) });
+      } else {
+        await api("permissions", { method: "POST", body: JSON.stringify({ nom: permissionDraft.nom, roles: permissionDraft.roles }) });
+      }
+      setPermissionDraft(null);
+      await loadData();
+      showToast(t(isEdit ? "permissionUpdated" : "permissionCreated"));
+    } catch (error) {
+      Alert.alert("Erreur", error instanceof Error ? error.message : "Erreur lors de la sauvegarde de la permission");
+    }
+  }
+
+  async function deletePermissionMobile(id: number) {
+    Alert.alert("Confirmation", t("deletePermissionConfirm"), [
+      { text: t("cancel"), style: "cancel" },
+      {
+        text: t("delete"),
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await api(`permissions/${id}`, { method: "DELETE" });
+            await loadData();
+            showToast(t("permissionDeleted"));
+          } catch (error) {
+            Alert.alert("Erreur", error instanceof Error ? error.message : "Erreur lors de la suppression de la permission");
+          }
+        }
+      }
+    ]);
+  }
+
+  async function submitParametresMobile() {
+    const payload = parametres.map((parametre) => ({
+      cle: parametre.cle,
+      valeur: paramDrafts[parametre.cle] ?? parametre.valeur ?? "",
+      description: parametre.description ?? "",
+    }));
+    const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
+    setParametres(response.donnees);
+    setParamDrafts(Object.fromEntries(response.donnees.map((item) => [item.cle, item.valeur ?? ""])));
+  }
+
+  async function marquerNotificationLue(notificationId: number) {
+    await api(`notifications/${notificationId}/lue`, { method: "PATCH", body: "{}" });
+    await openRoute("notifications");
+  }
+
+  async function validerTransactionMobile(transactionId: number, statut: "valide" | "rejete") {
+    await api(`transactions/${transactionId}/validation`, { method: "PATCH", body: JSON.stringify({ statut_validation: statut }) });
+    await openRoute("depenses");
+  }
+
+  async function appliquerFiltresGraphiques() {
+    setChartFilters(chartFiltersDraft);
+    setRefreshing(true);
+    try {
+      const response = await api<{ graphiques: Graphique[] }>(`graphiques/vue-ensemble?${filtersToQuery(chartFiltersDraft)}`);
+      setVueEnsemble(response.graphiques ?? []);
+    } catch (error) {
+      Alert.alert("Chargement impossible", error instanceof Error ? error.message : "Erreur inconnue");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function toggleOfflineMode() {
+    setOfflineLoading(true);
+    const goingOffline = !offlineMode;
+    setOfflineMode(goingOffline);
+    try {
+      if (goingOffline) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+      } else {
+        await flushQueue(api);
+        setOfflineCount((await getQueue()).length);
+        await loadData();
+        await openRoute(route);
+      }
+    } catch (error) {
+      Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
+    } finally {
+      setOfflineLoading(false);
+    }
+  }
+
+  async function logout() {
+    await clearToken();
+    setUserState(null);
+    setRoute("tableau-bord");
+    setMenuOpen(false);
+  }
+
+  function handleLogout() {
+    setUserMenuOpen(false);
+    Alert.alert(
+      t("logoutConfirmTitle") || "Confirmation",
+      t("logoutConfirmText") || "Voulez-vous vraiment vous deconnecter ?",
+      [
+        {
+          text: t("cancel") || "Annuler",
+          style: "cancel"
+        },
+        { 
+          text: t("logout") || "Deconnexion", 
+          onPress: () => logout(), 
+          style: "destructive" 
+        }
+      ]
+    );
+  }
+
+  if (!ready) {
+    return themed(<Splash />);
+  }
+
+  if (!user) {
+    return themed(
+      <SafeAreaView style={styles.loginScreen}>
+        <Animated.View pointerEvents="none" style={[styles.loginAnimatedBackdrop, { transform: [{ translateX: loginMotion.interpolate({ inputRange: [0, 1], outputRange: [-24, 24] }) }, { translateY: loginMotion.interpolate({ inputRange: [0, 1], outputRange: [18, -18] }) }, { scale: loginMotion.interpolate({ inputRange: [0, 1], outputRange: [1.02, 1.12] }) }, { rotate: loginMotion.interpolate({ inputRange: [0, 1], outputRange: ["-2deg", "2deg"] }) }] }]}>
+          <Svg width="100%" height="100%" viewBox="0 0 600 1000" preserveAspectRatio="xMidYMid slice">
+            <Defs>
+              <LinearGradient id="login-gradient" x1="0%" y1="100%" x2="100%" y2="0%"><Stop offset="0%" stopColor={colors.loginBg} /><Stop offset="52%" stopColor={colors.blue} /><Stop offset="100%" stopColor={colors.navy} /></LinearGradient>
+              <LinearGradient id="login-glow-gold" x1="0%" y1="0%" x2="100%" y2="100%"><Stop offset="0%" stopColor={colors.gold} stopOpacity="0.4" /><Stop offset="100%" stopColor={colors.gold} stopOpacity="0" /></LinearGradient>
+              <LinearGradient id="login-glow-green" x1="100%" y1="0%" x2="0%" y2="100%"><Stop offset="0%" stopColor={colors.green} stopOpacity="0.32" /><Stop offset="100%" stopColor={colors.green} stopOpacity="0" /></LinearGradient>
+            </Defs>
+            <Rect width="600" height="1000" fill="url(#login-gradient)" />
+            <Ellipse cx="100" cy="170" rx="310" ry="300" fill="url(#login-glow-gold)" />
+            <Ellipse cx="530" cy="850" rx="340" ry="360" fill="url(#login-glow-green)" />
+          </Svg>
+        </Animated.View>
+        <View pointerEvents="none" style={styles.loginWatermark}><LoginWatermark color={colors.onPrimary} /></View>
+        <View style={styles.loginContent}>
+          <View style={styles.mobileHero}>
+            <View style={styles.loginBrandRow}>
+              <View style={styles.mobileLogo}>
+                <ZigzagMark color={colors.blue} size={35} />
+              </View>
+              <View style={styles.loginBrandCopy}>
+                <Text style={styles.loginBrandName}>KOUE MANAGER</Text>
+                <Text style={styles.loginBrandCompany}>KOUECONSOLIDATED</Text>
+              </View>
+            </View>
+            <Text style={styles.mobileKicker}>{t("loginKicker")}</Text>
+            <Text style={styles.mobileTitle}>{t("loginWelcome")}</Text>
+            <Text style={styles.mobileSubtitle}>{t("loginSubtitle")}</Text>
+            <View style={styles.loginFeatureGrid}>
+              <View style={styles.loginFeatureCard}>
+                <Text style={styles.loginFeatureIcon}>◈</Text>
+                <Text style={styles.loginFeatureTitle}>{t("loginFeatureActivities")}</Text>
+              </View>
+              <View style={styles.loginFeatureCard}>
+                <Text style={styles.loginFeatureIcon}>↗</Text>
+                <Text style={styles.loginFeatureTitle}>{t("loginFeatureFinance")}</Text>
+              </View>
+              <View style={styles.loginFeatureCard}>
+                <Text style={styles.loginFeatureIcon}>⇄</Text>
+                <Text style={styles.loginFeatureTitle}>{t("loginFeatureOffline")}</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.loginCard}>
+            <View>
+              <Text style={styles.loginCardKicker}>{t("secureAccess")}</Text>
+              <View style={styles.loginTrustPoints}>
+                <Text style={styles.loginTrustItem}><Text style={styles.loginTrustCheck}>✓ </Text>{t("loginTrustProtected")}</Text>
+                <Text style={styles.loginTrustItem}><Text style={styles.loginTrustCheck}>⌁ </Text>{t("loginTrustAccount")}</Text>
+                <Text style={styles.loginTrustItem}><Text style={styles.loginTrustCheck}>↻ </Text>{t("loginTrustOffline")}</Text>
+              </View>
+            <Text style={styles.loginCardTitle}>{t("loginHeading")}</Text>
+              <Text style={styles.loginCardText}>{t("loginHelp")}</Text>
+            </View>
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>{t("emailAddress")}</Text>
+              <TextInput style={styles.loginInput} value={email} onChangeText={setEmail} autoCapitalize="none" />
+            </View>
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>{t("password")}</Text>
+              <View style={{ position: "relative", flexDirection: "row", alignItems: "center" }}>
+                <TextInput style={[styles.loginInput, { flex: 1 }]} value={password} onChangeText={setPassword} secureTextEntry={!showLoginPassword} />
+                <Pressable onPress={() => setShowLoginPassword(!showLoginPassword)} style={{ position: "absolute", right: 12, padding: 8 }} accessibilityLabel={t(showLoginPassword ? "hidePassword" : "showPassword")}>
+                  <Text style={{ fontSize: 18 }}>{showLoginPassword ? "🙈" : "👁️"}</Text>
+                </Pressable>
+              </View>
+            </View>
+            <Pressable style={styles.loginPrimary} onPress={handleLogin} disabled={loginSubmitting} accessibilityState={{ busy: loginSubmitting, disabled: loginSubmitting }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 }}>
+                {loginSubmitting && <ActivityIndicator size="small" color={colors.onPrimary} />}
+                <Text style={styles.primaryText}>{loginSubmitting ? t("loginLoading") : t("signIn")}</Text>
+              </View>
+            </Pressable>
+            <Text style={styles.loginOfflineNote}>{t("offlineReady")}</Text>
+          </View>
+        </View>
+        <ThemePicker
+          loginMode
+          open={themePickerOpen}
+          activeId={themeId}
+          colors={colors}
+          fontId={fontId}
+          lang={lang}
+          t={t}
+          onToggle={() => setThemePickerOpen((value) => !value)}
+          onClose={() => setThemePickerOpen(false)}
+          onSelect={changeTheme}
+          onSelectFont={changeFont}
+          onLanguageChange={changeLanguage}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  return themed(
+    <SafeAreaView style={styles.screen}>
+      <OfflineLoader visible={offlineLoading} colors={colors} label={t("loadingData")} />
+      <View style={styles.appContainer}>
+        <View style={styles.appHeader}>
+          <View style={styles.headerLeft}>
+            <Pressable style={styles.menuToggle} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setMenuOpen((value) => !value); }} accessibilityLabel={t("openMenu")}>
+              <View style={styles.menuBar} />
+              <View style={styles.menuBar} />
+              <View style={styles.menuBar} />
+            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.brand}>KOUE MANAGER</Text>
+                <Text style={styles.muted} numberOfLines={1} ellipsizeMode="tail">{t(routeLabelKey(route))} - {user?.nom}</Text>
+              </View>
+            </View>
+          </View>
+          <View style={styles.headerActions}>
+            <View style={{ position: "relative" }}>
+              <Pressable style={styles.logout} onPress={() => { setUserMenuOpen(false); setNotifPopupOpen((value) => !value); }}>
+                <Text style={{ fontSize: 16 }}>🔔</Text>
+              </Pressable>
+              {notifPopupOpen && (
+                <View style={{ position: "absolute", top: 35, right: 0, width: 250, backgroundColor: colors.surface, borderRadius: 8, padding: 12, zIndex: 1000, borderWidth: 1, borderColor: colors.line }}>
+                  <Text style={{ color: colors.text, fontWeight: "600", marginBottom: 10 }}>{t("notifications")}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 13, textAlign: "center", paddingVertical: 10 }}>{t("noNotifications")}</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={{ position: "relative" }}>
+              {syncTooltip && (
+                <View style={[styles.syncTooltip, { right: 0, bottom: -40, width: 140 }]} pointerEvents="none">
+                  <Text style={styles.syncTooltipText}>{t("sync")} ({offlineCount})</Text>
+                </View>
+              )}
+              <Pressable
+                style={[styles.syncBtn, offlineCount > 0 && styles.syncBtnActive]}
+                onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setSyncTooltip(false); void toggleOfflineMode(); }}
+                onLongPress={() => setSyncTooltip(true)}
+                onPressOut={() => setSyncTooltip(false)}
+                accessibilityLabel={offlineMode ? t("switchInline") : t("switchOffline")}
+              >
+                <SyncIcon />
+                {offlineCount > 0 && (
+                  <View style={styles.syncBadge}>
+                    <Text style={styles.syncBadgeText}>{offlineCount}</Text>
+                  </View>
+                )}
+              </Pressable>
+              <Text style={{ color: offlineMode ? colors.gold : colors.muted, fontSize: 9, textAlign: "center" }}>
+                {offlineMode ? t("offline") : t("inline")}
+              </Text>
+            </View>
+
+            <View style={{ position: "relative", zIndex: 2000 }}>
+              <Pressable style={styles.logout} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen((value) => !value); }} accessibilityLabel={t("myAccount")}>
+                <Text style={{ fontSize: 20, lineHeight: 22, textAlign: "center" }}>👤</Text>
+              </Pressable>
+              {userMenuOpen && (
+                <View style={{ position: "absolute", top: 40, right: 0, width: 180, backgroundColor: colors.surface, borderRadius: 8, padding: 8, zIndex: 2001, borderWidth: 1, borderColor: colors.line, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 10, elevation: 15 }}>
+                  <Pressable style={{ padding: 12, borderBottomWidth: 1, borderBottomColor: colors.line }} onPress={() => { setRoute("info-compte"); setUserMenuOpen(false); }}>
+                    <Text style={{ color: colors.text, fontWeight: "600", fontSize: 15 }}>{t("myAccount")}</Text>
+                  </Pressable>
+                  <Pressable style={{ padding: 12 }} onPress={handleLogout}>
+                    <Text style={{ color: colors.red, fontWeight: "600", fontSize: 15 }}>{t("logout")}</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+
+        {(notifPopupOpen || userMenuOpen) && <Pressable style={styles.headerPopoverBackdrop} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); }} accessibilityLabel={t("close")} />}
+
+        {menuOpen && (
+          <View style={[StyleSheet.absoluteFill, { zIndex: 999 }]}>
+            <Pressable style={styles.menuOverlay} onPress={() => setMenuOpen(false)} />
+            <View style={styles.menuWrap}>
+              {routes.map(([key, label]) => {
+                const isUsersRoot = key === "utilisateurs";
+                const usersActive = route === "utilisateurs" || route === "roles" || route === "permissions";
+                return (
+                <View key={key}>
+                  <Pressable style={[styles.menuItem, (route === key || (isUsersRoot && usersActive) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuItemActive]} onPress={() => {
+                    if (isUsersRoot) {
+                      setUsersMenuOpen((value) => !value);
+                      return;
+                    }
+                    if (key === "infos") {
+                      setRoute("infos");
+                      return;
+                    }
+                    void openRoute(key);
+                  }}>
+                    <Text style={[styles.menuText, (route === key || (isUsersRoot && usersActive) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuTextActive]}>{t(label)}</Text>
+                  </Pressable>
+                  {isUsersRoot && (usersMenuOpen || usersActive) && (
+                    <View style={styles.submenuWrap}>
+                      <Pressable
+                        style={[styles.submenuItem, route === "utilisateurs" && styles.submenuItemActive]}
+                        onPress={() => { void openRoute("utilisateurs"); }}
+                      >
+                        <Text style={[styles.submenuText, route === "utilisateurs" && styles.submenuTextActive]}>{t("users")}</Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.submenuItem, route === "roles" && styles.submenuItemActive]}
+                        onPress={() => { void openRoute("roles"); }}
+                      >
+                        <Text style={[styles.submenuText, route === "roles" && styles.submenuTextActive]}>{t("roles")}</Text>
+                      </Pressable>
+                      <Pressable
+                        style={[styles.submenuItem, route === "permissions" && styles.submenuItemActive]}
+                        onPress={() => { void openRoute("permissions"); }}
+                      >
+                        <Text style={[styles.submenuText, route === "permissions" && styles.submenuTextActive]}>{t("permissions")}</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                  {key === "infos" && (route === "infos" || route === "info-plateforme" || route === "info-compte") && (
+                    <View style={{ position: "absolute", top: 40, left: 10, width: 200, backgroundColor: colors.surface, borderRadius: 8, padding: 8, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 10, elevation: 10, zIndex: 1000, borderWidth: 1, borderColor: colors.line }}>
+                      <Pressable
+                        style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}
+                        onPress={() => { setRoute("info-plateforme"); setMenuOpen(false); }}
+                      >
+                        <Text style={{ color: route === "info-plateforme" ? colors.blue : colors.muted, fontWeight: "600" }}>{t("platform")}</Text>
+                      </Pressable>
+                      <Pressable
+                        style={{ padding: 10 }}
+                        onPress={() => { setRoute("info-compte"); setMenuOpen(false); }}
+                      >
+                        <Text style={{ color: route === "info-compte" ? colors.blue : colors.muted, fontWeight: "600" }}>{t("myAccount")}</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              )})}
+            </View>
+          </View>
+        )}
+
+        <ScrollView contentContainerStyle={styles.content}>
+        {renderRoute()}
+        </ScrollView>
+        <ThemePicker
+          open={themePickerOpen}
+          activeId={themeId}
+          colors={colors}
+          fontId={fontId}
+          lang={lang}
+          t={t}
+          onToggle={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setThemePickerOpen((value) => !value); }}
+          onClose={() => setThemePickerOpen(false)}
+          onSelect={changeTheme}
+          onSelectFont={changeFont}
+          onLanguageChange={changeLanguage}
+        />
+        {toast && (
+          <View style={styles.toast} pointerEvents="none">
+            <Text style={styles.toastText}>{toast}</Text>
+          </View>
+        )}
+        {loadingOverlayVisible && (
+          <View style={styles.globalLoadingOverlay} pointerEvents="auto">
+            <View style={styles.globalLoadingCard}>
+              <KoueSpinner compact />
+              <View style={{ width: "100%", height: 28, marginTop: 5 }}>
+                <Svg width="100%" height="28" viewBox="0 0 320 28" preserveAspectRatio="none" accessibilityLabel={`${loadingProgress}%`}>
+                  <Path d="M4 22 L20 6 L36 22 L52 6 L68 22 L84 6 L100 22 L116 6 L132 22 L148 6 L164 22 L180 6 L196 22 L212 6 L228 22 L244 6 L260 22 L276 6 L292 22 L308 6 L316 14" fill="none" stroke={colors.line} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+                  <Path d="M4 22 L20 6 L36 22 L52 6 L68 22 L84 6 L100 22 L116 6 L132 22 L148 6 L164 22 L180 6 L196 22 L212 6 L228 22 L244 6 L260 22 L276 6 L292 22 L308 6 L316 14" fill="none" stroke={colors.blue} strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={[loadingProgress * 6, 600]} />
+                </Svg>
+              </View>
+              <Text style={{ color: colors.text, fontSize: 13, fontWeight: "800", marginTop: 1 }}>{loadingProgress}%</Text>
+            </View>
+          </View>
+        )}
+      </View>
+    </SafeAreaView>
+  );
+
+  function renderRoute() {
+    if (route === "tableau-bord") {
+      const resume = dashboard.resume;
+      return (
+        <>
+          <SectionTitle title={t("dashboard")} subtitle={t("dashboardSubtitle")} />
+          <View style={styles.stats}>
+            <Stat label={t("activitiesCount")} value={resume?.activites ?? 0} />
+            <Stat label={t("delays")} value={resume?.retards ?? 0} />
+            <Stat label={t("result")} value={money(resume?.resultat)} />
+          </View>
+          <View style={styles.stats}>
+            <Stat label={t("income")} value={money(resume?.revenus)} />
+            <Stat label={t("decaissements")} value={money(resume?.decaissements)} />
+            <Stat label={t("inventoryValue")} value={money(resume?.inventaire)} />
+          </View>
+          <ChartGrid graphiques={dashboard.graphiques ?? []} compact colors={colors} emptyText={t("noCharts")} />
+          <DataTable
+            loading={refreshing}
+            title={t("recentDeadlines")}
+            empty={t("noDeadlines")}
+            heads={[t("activity"), t("code"), t("status")]}
+            rows={(dashboard.echeances ?? []).slice(0, 5).map((item) => [
+              item.activite?.nom ?? "-",
+              item.activite?.code ?? "-",
+              <Pill key="pill" value={t(item.statut)} />
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "vue-ensemble") {
+      return (
+        <>
+          <SectionTitle title={t("overview")} subtitle={t("overviewSubtitle")} />
+          <ChartFiltersBar
+            filters={chartFiltersDraft}
+            activites={references.activites}
+            onChange={setChartFiltersDraft}
+            onApply={() => void appliquerFiltresGraphiques()}
+            colors={colors}
+            t={t}
+            loading={refreshing}
+          />
+          <ChartGrid graphiques={vueEnsemble} colors={colors} emptyText={t("noCharts")} />
+        </>
+      );
+    }
+
+    if (route === "activites") {
+      return (
+        <>
+          <SectionTitle title={t("activities")} subtitle={t("activitiesSubtitle")} />
+          <FormCard title={t("newActivity")}>
+            <ChoiceGroup label={t("type")} items={references.types_activites} selected={activiteDraft.type_activite_id} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, type_activite_id: value }))} />
+            <ChoiceGroup label={t("assignedManager")} items={references.utilisateurs} selected={activiteDraft.gerant_utilisateur_id} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, gerant_utilisateur_id: value }))} optional />
+            <Field label={t("code")} value={activiteDraft.code} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, code: value }))} placeholder="MOTO-04" />
+            <Field label={t("name")} value={activiteDraft.nom} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, nom: value }))} placeholder={t("newActivity")} />
+            <Field label={t("expectedInstallment")} value={activiteDraft.montant_versement} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, montant_versement: value }))} keyboardType="numeric" />
+            <Field label={t("startDate")} value={activiteDraft.date_demarrage} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, date_demarrage: value }))} placeholder="YYYY-MM-DD" />
+            <ChoiceGroup label={t("status")} items={statusOptions} selected={activiteDraft.statut} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, statut: value }))} />
+            <Field label={t("jsonAttributes")} value={activiteDraft.attributs} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, attributs: value }))} placeholder='{"plaque":"1234CI"}' multiline />
+            <Pressable style={styles.primary} onPress={() => void submitActiviteMobile()}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+          </FormCard>
+          <DataTable
+            loading={refreshing}
+            title={t("activitiesList")}
+            empty={t("noActivities")}
+            heads={[t("name"), t("code"), t("type"), t("assignedManager"), t("status")]}
+            rows={activites.map((item) => [
+              item.nom,
+              item.code,
+              item.type_activite?.nom ?? t("typeFallback"),
+              item.gerant?.nom ?? t("noManager"),
+              <Pill key="pill" value={t(item.statut)} />
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "versements") {
+      return (
+        <>
+          <SectionTitle title={t("installments")} subtitle={t("installmentsSubtitle")} />
+          <TransactionFormCard type="revenu" />
+          <DataTable
+            loading={refreshing}
+            title={t("deadlines")}
+            empty={t("noInstallments")}
+            heads={[t("activity"), t("paye"), t("attendu"), t("status")]}
+            rows={echeances.map((item) => [
+              item.activite?.nom ?? "-",
+              money(item.montant_paye),
+              money(item.montant_attendu),
+              <Pill key="pill" value={t(item.statut)} />
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "depenses") {
+      return (
+        <>
+          <SectionTitle title={t("expenses")} subtitle={t("expensesSubtitle")} />
+          <TransactionFormCard type="decaissement" />
+          <DataTable
+            loading={refreshing}
+            title={t("history")}
+            empty={t("noExpenses")}
+            heads={[t("category"), t("date"), t("activity"), t("mode"), t("amount"), t("actions")]}
+            rows={transactions.map((item) => [
+              item.categorie?.nom ?? "Depense",
+              date(item.date_transaction),
+              item.activite?.nom ?? "-",
+              item.mode_paiement,
+              money(item.montant),
+              item.statut_validation === "en_attente" ? (
+                <View key="acts" style={{ flexDirection: "row", gap: 8 }}>
+                  <ActionIconButton icon="check" label={t("validate")} onPress={() => void validerTransactionMobile(item.id, "valide")} />
+                  <ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} />
+                </View>
+              ) : (
+                <Pill key="pill" value={t(item.statut_validation ?? "pending")} />
+              )
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "inventaire") {
+      return (
+        <>
+          <SectionTitle title={t("inventory")} subtitle={t("inventorySubtitle")} />
+          <FormCard title={t("newArticle")}>
+            <ChoiceGroup label={t("activity")} items={references.activites} selected={articleDraft.activite_id} onSelect={(value) => setArticleDraft((draft) => ({ ...draft, activite_id: value }))} />
+            <Field label={t("name")} value={articleDraft.nom} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, nom: value }))} placeholder={t("newArticle")} />
+            <ChoiceGroup label={t("itemType")} items={articleTypeOptions} selected={articleDraft.type_article} onSelect={(value) => setArticleDraft((draft) => ({ ...draft, type_article: value }))} />
+            <Field label={t("quantity")} value={articleDraft.quantite} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, quantite: value }))} keyboardType="numeric" />
+            <Field label={t("unit")} value={articleDraft.unite} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, unite: value }))} />
+            <Field label={t("unitValue")} value={articleDraft.valeur_unitaire} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, valeur_unitaire: value }))} keyboardType="numeric" />
+            <Field label={t("alertThreshold")} value={articleDraft.seuil_alerte} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, seuil_alerte: value }))} keyboardType="numeric" />
+            <Pressable style={styles.primary} onPress={() => void submitArticleMobile()}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+          </FormCard>
+          <FormCard title={t("stockMovement")}>
+            <ChoiceGroup label={t("article")} items={articles} selected={mouvementDraft.article_id} onSelect={(value) => setMouvementDraft((draft) => ({ ...draft, article_id: value }))} />
+            <ChoiceGroup label={t("movementType")} items={movementTypeOptions} selected={mouvementDraft.type_mouvement} onSelect={(value) => setMouvementDraft((draft) => ({ ...draft, type_mouvement: value }))} />
+            <Field label={t("quantity")} value={mouvementDraft.quantite} onChangeText={(value) => setMouvementDraft((draft) => ({ ...draft, quantite: value }))} keyboardType="numeric" />
+            <Field label={t("reason")} value={mouvementDraft.motif} onChangeText={(value) => setMouvementDraft((draft) => ({ ...draft, motif: value }))} />
+            <Field label={t("movementDate")} value={mouvementDraft.date_mouvement} onChangeText={(value) => setMouvementDraft((draft) => ({ ...draft, date_mouvement: value }))} placeholder="YYYY-MM-DD" />
+            <Pressable style={styles.primary} onPress={() => void submitMouvementMobile()}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+          </FormCard>
+          <DataTable
+            loading={refreshing}
+            title={t("articles")}
+            empty={t("noArticles")}
+            heads={[t("name"), t("activity"), t("quantity"), t("unitValue"), t("total")]}
+            rows={articles.map((item) => [
+              item.nom,
+              item.activite?.nom ?? "-",
+              `${item.quantite} ${item.unite}`,
+              money(item.valeur_unitaire),
+              money(Number(item.quantite) * Number(item.valeur_unitaire))
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "rapports") {
+      return (
+        <>
+          <SectionTitle title={t("reports")} subtitle={t("reportsSubtitle")} />
+          <FormCard title={t("periodFilter")}>
+            <Field label={t("start")} value={rapportDraft.debut} onChangeText={(value) => setRapportDraft((draft) => ({ ...draft, debut: value }))} placeholder="YYYY-MM-DD" />
+            <Field label={t("end")} value={rapportDraft.fin} onChangeText={(value) => setRapportDraft((draft) => ({ ...draft, fin: value }))} placeholder="YYYY-MM-DD" />
+            <View style={styles.actionRowButtons}>
+              <Pressable style={[styles.primary, styles.actionButton]} onPress={() => void filtrerRapportMobile()}><Text style={styles.primaryText}>{t("filter")}</Text></Pressable>
+              <Pressable style={[styles.secondary, styles.actionButton]} onPress={() => void figerRapportMobile()}><Text style={styles.secondaryText}>{t("freeze")}</Text></Pressable>
+            </View>
+          </FormCard>
+          <View style={styles.stats}>
+            <Stat label={t("income")} value={money(rapport?.totaux?.revenus)} />
+            <Stat label={t("decaissements")} value={money(rapport?.totaux?.decaissements)} />
+            <Stat label={t("result")} value={money(rapport?.totaux?.resultat)} />
+          </View>
+          <DataTable
+            loading={refreshing}
+            title={t("byActivity")}
+            empty={t("noData")}
+            heads={[t("name"), t("type"), t("result")]}
+            rows={(rapport?.activites ?? []).map((item) => [
+              item.nom,
+              item.type_activite ?? item.code,
+              money(item.resultat)
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "utilisateurs") {
+      const filteredUsers = utilisateurs.filter(u => !searchUser || u.nom.toLowerCase().includes(searchUser.toLowerCase()) || u.email.toLowerCase().includes(searchUser.toLowerCase()));
+      return (
+        <>
+          <SectionTitle title={t("users")} subtitle={t("usersSubtitle")} />
+          
+          <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+            <TextInput 
+              style={[styles.input, { flex: 1, minHeight: 40 }]} 
+              placeholder={t("search")} 
+              value={searchUser} 
+              onChangeText={setSearchUser} 
+            />
+            <Pressable 
+              style={[styles.primary, { minHeight: 40, paddingHorizontal: 16 }]} 
+              onPress={() => { setShowUserForm(true); setUserDraft({ role_id: "", nom: "", email: "", mot_de_passe: "", telephone: "", statut: "actif" }); }}
+            >
+              <Text style={styles.primaryText}>+ {t("add")}</Text>
+            </Pressable>
+          </View>
+
+          {showUserForm && (
+            <FormCard title={t("newUser")}>
+              <ChoiceGroup label={t("role")} items={references.roles} selected={userDraft.role_id} onSelect={(value) => setUserDraft((draft) => ({ ...draft, role_id: value }))} />
+              <Field label={t("name")} value={userDraft.nom} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, nom: value }))} />
+              <Field label={t("email")} value={userDraft.email} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, email: value }))} autoCapitalize="none" keyboardType="email-address" />
+              <Field label={t("password")} value={userDraft.mot_de_passe} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, mot_de_passe: value }))} secureTextEntry showPassword={showUserPassword} onTogglePassword={() => setShowUserPassword(!showUserPassword)} />
+              <Field label={t("phone")} value={userDraft.telephone} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, telephone: value }))} keyboardType="phone-pad" />
+              <ChoiceGroup label={t("status")} items={userStatusOptions} selected={userDraft.statut} onSelect={(value) => setUserDraft((draft) => ({ ...draft, statut: value }))} />
+              <View style={{ flexDirection: "row", gap: 12, marginTop: 10 }}>
+                <Pressable style={[styles.primary, { flex: 1 }]} onPress={() => { void submitUtilisateurMobile(); setShowUserForm(false); }}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+                <Pressable style={[styles.secondary, { flex: 1 }]} onPress={() => setShowUserForm(false)}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
+              </View>
+            </FormCard>
+          )}
+
+          <DataTable
+            loading={refreshing}
+            title={t("accounts")}
+            empty={t("noUsers")}
+            heads={[t("name"), t("email"), t("phone"), t("role")]}
+            rows={filteredUsers.map((item) => [
+              item.nom,
+              item.email,
+              item.telephone ?? "-",
+              <Pill key="pill" value={item.role?.nom ?? t("roleFallback")} />
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "roles") {
+      const filteredRoles = roles.filter(r => !searchRole || r.nom.toLowerCase().includes(searchRole.toLowerCase()));
+      return (
+        <>
+          <SectionTitle title={t("roles")} subtitle={t("rolesSubtitle")} />
+          
+          <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+            <TextInput 
+              style={[styles.input, { flex: 1, minHeight: 40 }]} 
+              placeholder={t("search")} 
+              value={searchRole} 
+              onChangeText={setSearchRole} 
+            />
+            <Pressable 
+              style={[styles.primary, { minHeight: 40, paddingHorizontal: 16 }]} 
+              onPress={() => { setShowRoleForm(true); setRoleDraft(null); }}
+            >
+              <Text style={styles.primaryText}>+ {t("add")}</Text>
+            </Pressable>
+          </View>
+
+          {showRoleForm && (
+            <FormCard title={roleDraft ? t("editRole") : t("addRole")}>
+              <Field label={t("roleName")} value={roleDraft?.nom ?? ""} onChangeText={(value) => setRoleDraft((draft) => draft ? { ...draft, nom: value } : { nom: value, description: "", permissions: [] })} />
+              <Field label={t("roleDescription")} value={roleDraft?.description ?? ""} onChangeText={(value) => setRoleDraft((draft) => draft ? { ...draft, description: value } : { nom: "", description: value, permissions: [] })} multiline />
+              <Text style={styles.inputLabel}>{t("permissions")}</Text>
+              <View style={{ gap: 8, maxHeight: 200 }}>
+                <ScrollView nestedScrollEnabled>
+                  {permissions.map((perm) => {
+                    const isChecked = (roleDraft?.permissions ?? []).includes(perm.id);
+                    return (
+                      <Pressable 
+                        key={perm.id} 
+                        style={styles.checkRow} 
+                        onPress={() => {
+                          const currentPerms = roleDraft?.permissions ?? [];
+                          const newPerms = isChecked ? currentPerms.filter((id) => id !== perm.id) : [...currentPerms, perm.id];
+                          setRoleDraft((draft) => draft ? { ...draft, permissions: newPerms } : { nom: "", description: "", permissions: newPerms });
+                        }}
+                      >
+                        <View style={[styles.checkBox, isChecked && styles.checkBoxActive]}>
+                          {isChecked && <View style={styles.checkMark} />}
+                        </View>
+                        <Text style={styles.checkText}>{perm.nom}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+              <View style={{ flexDirection: "row", gap: 12 }}>
+                <Pressable style={[styles.primary, { flex: 1 }]} onPress={() => { void submitRoleMobile(); setShowRoleForm(false); }}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+                <Pressable style={[styles.secondary, { flex: 1 }]} onPress={() => { setRoleDraft(null); setShowRoleForm(false); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
+              </View>
+            </FormCard>
+          )}
+
+          <DataTable
+            loading={refreshing}
+            title={t("existingRoles")}
+            empty={t("noData")}
+            heads={[t("name"), t("description"), t("permissions"), t("actions")]}
+            rows={filteredRoles.map((item) => [
+              item.nom,
+              item.description ?? "-",
+              <Pill key="pill" value={`${item.permissions?.length ?? 0} ${t("permissions")}`} />,
+              <View key="acts" style={{ flexDirection: "row", gap: 8 }}>
+                <ActionIconButton icon="edit" label={t("editRole")} onPress={() => { setRoleDraft({ id: item.id, nom: item.nom, description: item.description ?? "", permissions: item.permissions?.map((p) => p.id) ?? [] }); setShowRoleForm(true); }} />
+                <ActionIconButton icon="delete" label={t("delete")} danger onPress={() => void deleteRoleMobile(item.id)} />
+              </View>
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "permissions") {
+      const filteredPermissions = permissions.filter(p => !searchPermission || p.nom.toLowerCase().includes(searchPermission.toLowerCase()));
+      return (
+        <>
+          <SectionTitle title={t("permissions")} subtitle={t("permissionsSubtitle")} />
+          
+          <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+            <TextInput 
+              style={[styles.input, { flex: 1, minHeight: 40 }]} 
+              placeholder={t("search")} 
+              value={searchPermission} 
+              onChangeText={setSearchPermission} 
+            />
+            <Pressable 
+              style={[styles.primary, { minHeight: 40, paddingHorizontal: 16 }]} 
+              onPress={() => { setShowPermissionForm(true); setPermissionDraft(null); }}
+            >
+              <Text style={styles.primaryText}>+ {t("add")}</Text>
+            </Pressable>
+          </View>
+
+          {showPermissionForm && (
+            <FormCard title={permissionDraft ? t("editPermission") : t("addPermission")}>
+              <Field label={t("permissionName")} value={permissionDraft?.nom ?? ""} onChangeText={(value) => setPermissionDraft((draft) => draft ? { ...draft, nom: value } : { nom: value, roles: [] })} />
+              <Text style={styles.inputLabel}>{t("assignedRoles")}</Text>
+              <View style={{ gap: 8, maxHeight: 200 }}>
+                <ScrollView nestedScrollEnabled>
+                  {roles.map((role) => {
+                    const isChecked = (permissionDraft?.roles ?? []).includes(role.id);
+                    return (
+                      <Pressable 
+                        key={role.id} 
+                        style={styles.checkRow} 
+                        onPress={() => {
+                          const currentRoles = permissionDraft?.roles ?? [];
+                          const newRoles = isChecked ? currentRoles.filter((id) => id !== role.id) : [...currentRoles, role.id];
+                          setPermissionDraft((draft) => draft ? { ...draft, roles: newRoles } : { nom: "", roles: newRoles });
+                        }}
+                      >
+                        <View style={[styles.checkBox, isChecked && styles.checkBoxActive]}>
+                          {isChecked && <View style={styles.checkMark} />}
+                        </View>
+                        <Text style={styles.checkText}>{role.nom}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+              <View style={{ flexDirection: "row", gap: 12 }}>
+                <Pressable style={[styles.primary, { flex: 1 }]} onPress={() => { void submitPermissionMobile(); setShowPermissionForm(false); }}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+                <Pressable style={[styles.secondary, { flex: 1 }]} onPress={() => { setPermissionDraft(null); setShowPermissionForm(false); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
+              </View>
+            </FormCard>
+          )}
+
+          <DataTable
+            loading={refreshing}
+            title={t("existingPermissions")}
+            empty={t("noData")}
+            heads={[t("name"), t("slug"), t("roles"), t("actions")]}
+            rows={filteredPermissions.map((item) => [
+              item.nom,
+              item.slug,
+              <Pill key="pill" value={`${item.roles?.length ?? 0} rôle(s)`} />,
+              <View key="acts" style={{ flexDirection: "row", gap: 8 }}>
+                <ActionIconButton icon="edit" label={t("editPermission")} onPress={() => { setPermissionDraft({ id: item.id, nom: item.nom, roles: item.roles?.map((r) => r.id) ?? [] }); setShowPermissionForm(true); }} />
+                <ActionIconButton icon="delete" label={t("delete")} danger onPress={() => void deletePermissionMobile(item.id)} />
+              </View>
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "types-activites") {
+      return (
+        <>
+          <SectionTitle title={t("typeActivities")} subtitle={t("typeActivitiesSubtitle")} />
+          <FormCard title={t("newType")}>
+            <Field label={t("name")} value={typeDraft.nom} onChangeText={(value) => setTypeDraft((draft) => ({ ...draft, nom: value }))} />
+            <Field label={t("slug")} value={typeDraft.slug} onChangeText={(value) => setTypeDraft((draft) => ({ ...draft, slug: value }))} />
+            <ChoiceGroup label={t("frequency")} items={frequencyOptions} selected={typeDraft.frequence_versement} onSelect={(value) => setTypeDraft((draft) => ({ ...draft, frequence_versement: value }))} />
+            <Pressable style={styles.checkRow} onPress={() => setTypeDraft((draft) => ({ ...draft, a_versement_recurrent: !draft.a_versement_recurrent }))}>
+              <View style={[styles.checkBox, typeDraft.a_versement_recurrent && styles.checkBoxActive]} />
+              <Text style={styles.checkText}>{t("recurrentInstallment")}</Text>
+            </Pressable>
+            <Field label={t("icon")} value={typeDraft.icone} onChangeText={(value) => setTypeDraft((draft) => ({ ...draft, icone: value }))} />
+            <Field label={t("color")} value={typeDraft.couleur} onChangeText={(value) => setTypeDraft((draft) => ({ ...draft, couleur: value }))} placeholder={colors.blue} />
+            <Field label={t("dynamicFields")} value={typeDraft.schema_champs} onChangeText={(value) => setTypeDraft((draft) => ({ ...draft, schema_champs: value }))} placeholder={"plaque:texte\nnombre_tetes:nombre"} multiline />
+            <Pressable style={styles.primary} onPress={() => void submitTypeActiviteMobile()}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
+          </FormCard>
+          <DataTable
+            loading={refreshing}
+            title={t("configuredTypes")}
+            empty={t("noTypes")}
+            heads={[t("name"), t("frequency"), t("status")]}
+            rows={typesActivites.map((item) => [
+              item.nom,
+              `${item.frequence_versement} - ${item.a_versement_recurrent ? t("recurrentInstallment") : t("withoutInstallment")}`,
+              <Pill key="pill" value={item.actif ? `${item.activites_count ?? 0} ${t("actShort")}` : t("inactive")} />
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "notifications") {
+      return (
+        <>
+          <SectionTitle title={t("notifications")} subtitle={t("notificationsSubtitle")} />
+          <DataTable
+            loading={refreshing}
+            title={t("alertCenter")}
+            empty={t("noNotifications")}
+            heads={[t("title"), t("message"), t("status"), t("actions")]}
+            rows={notifications.map((item) => [
+              item.titre,
+              item.message,
+              <Pill key="pill" value={item.lu ? t("read") : item.type_notification} />,
+              item.lu ? "-" : (
+                <View key="acts" style={{ flexDirection: "row", gap: 8 }}>
+                  <ActionIconButton icon="check" label={t("markRead")} onPress={() => void marquerNotificationLue(item.id)} />
+                </View>
+              )
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "audit") {
+      return (
+        <>
+          <SectionTitle title={t("audit")} subtitle={t("auditSubtitle")} />
+          <DataTable
+            loading={refreshing}
+            title={t("lastActions")}
+            empty={t("noActions")}
+            heads={[t("action"), t("entity"), t("user"), t("date"), "ID"]}
+            rows={auditLogs.map((item) => [
+              item.action,
+              item.entite,
+              item.utilisateur?.nom ?? t("system"),
+              item.created_at ? date(item.created_at) : "-",
+              item.entite_id ? `#${item.entite_id}` : "-"
+            ])}
+          />
+        </>
+      );
+    }
+
+    if (route === "info-plateforme" || route === "infos") {
+      const plateforme = user?.plateforme ?? {};
+      return (
+        <>
+          <SectionTitle title={t("platform")} subtitle={t("platformSubtitle")} />
+          <FormCard title={t("platform")}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <View style={{ width: 92, height: 92, borderRadius: 20, backgroundColor: colors.accentBg, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+                {plateforme.image_url ? (
+                  <Image source={{ uri: plateforme.image_url }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                ) : (
+                  <Text style={{ fontSize: 32 }}>🏢</Text>
+                )}
+              </View>
+              <Pressable style={styles.secondary} onPress={() => setEditingPlatform((value) => !value)}>
+                <Text style={styles.secondaryText}>{editingPlatform ? t("cancel") : t("edit")}</Text>
+              </Pressable>
+            </View>
+
+            {!editingPlatform ? (
+              <>
+                <DataRow title={t("platformId")} subtitle={t("uniqueIdentifier")} value={user?.plateforme?.id?.toString() ?? "-"} />
+                <DataRow title={t("name")} subtitle={t("platformName")} value={plateforme.nom ?? "-"} />
+                <DataRow title={t("slugUrl")} subtitle={t("uniqueLink")} value={user?.plateforme?.slug ?? "-"} />
+                <DataRow title={t("contactEmail")} subtitle={t("publicEmail")} value={user?.plateforme?.email_contact ?? "-"} />
+                <DataRow title={t("phone")} subtitle={t("contactNumber")} value={user?.plateforme?.telephone_contact ?? "-"} />
+                <DataRow title={t("address")} subtitle={t("location")} value={user?.plateforme?.adresse ?? "-"} />
+                <DataRow title={t("status")} subtitle={t("accountState")} value={user?.plateforme?.statut ? t(user.plateforme.statut) : "-"} />
+              </>
+            ) : (
+              <>
+                <Field label={t("name")} value={platformForm.nom} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, nom: value }))} />
+                <Field label={t("slug")} value={platformForm.slug} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, slug: value }))} />
+                <Field label={t("email")} value={platformForm.email_contact} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, email_contact: value }))} keyboardType="email-address" autoCapitalize="none" />
+                <Field label={t("phone")} value={platformForm.telephone_contact} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, telephone_contact: value }))} keyboardType="phone-pad" />
+                <Field label={t("address")} value={platformForm.adresse} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, adresse: value }))} />
+                <Pressable
+                  style={{ borderWidth: 1, borderStyle: "dashed", borderColor: colors.blue, borderRadius: 10, padding: 16, alignItems: "center", gap: 8, backgroundColor: colors.primaryLight }}
+                  onPress={async () => {
+                    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                    if (!permission.granted) return;
+                    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.85 });
+                    if (!result.canceled && result.assets[0]) setPlatformForm((prev) => ({ ...prev, imageUri: result.assets[0].uri }));
+                  }}
+                >
+                  {platformForm.imageUri ? <Image source={{ uri: platformForm.imageUri }} style={{ width: 76, height: 76, borderRadius: 12 }} /> : <Text style={{ color: colors.blue, fontSize: 28 }}>+</Text>}
+                  <Text style={{ color: colors.text, fontWeight: "700" }}>{t("platformLogo")}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{t("dropLogo")}</Text>
+                </Pressable>
+                <Pressable style={styles.primary} onPress={() => void savePlatform()}>
+                  <Text style={styles.primaryText}>{t("save")}</Text>
+                </Pressable>
+              </>
+            )}
+          </FormCard>
+        </>
+      );
+    }
+
+    if (route === "info-compte") {
+      return (
+        <>
+          <SectionTitle title={t("myAccount")} subtitle={t("myAccountSubtitle")} />
+          <FormCard title={t("account")}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: colors.blue, alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ color: colors.onPrimary, fontWeight: "900", fontSize: 22 }}>{user?.nom?.charAt(0)?.toUpperCase() ?? "U"}</Text>
+              </View>
+              <Pressable style={styles.secondary} onPress={() => setEditingProfile((value) => !value)}>
+                <Text style={styles.secondaryText}>{editingProfile ? t("cancel") : t("edit")}</Text>
+              </Pressable>
+            </View>
+
+            {!editingProfile ? (
+              <>
+                <Field label={t("name")} value={user?.nom ?? ""} editable={false} />
+                <Field label={t("email")} value={user?.email ?? ""} editable={false} />
+                <Field label={t("phone")} value={user?.telephone ?? "-"} editable={false} />
+                <Field label={t("role")} value={user?.role?.nom ?? "-"} editable={false} />
+                <Field label={t("platform")} value={user?.plateforme?.nom ?? "-"} editable={false} />
+              </>
+            ) : (
+              <>
+                <Field label={t("name")} value={profileForm.nom} onChangeText={(value) => setProfileForm((prev) => ({ ...prev, nom: value }))} />
+                <Field label={t("email")} value={profileForm.email} onChangeText={(value) => setProfileForm((prev) => ({ ...prev, email: value }))} autoCapitalize="none" keyboardType="email-address" />
+                <Field label={t("phone")} value={profileForm.telephone} onChangeText={(value) => setProfileForm((prev) => ({ ...prev, telephone: value }))} keyboardType="phone-pad" />
+                <Field label={t("status")} value={profileForm.statut} onChangeText={(value) => setProfileForm((prev) => ({ ...prev, statut: value }))} />
+                <Pressable style={styles.primary} onPress={() => void saveProfile()}>
+                  <Text style={styles.primaryText}>{t("save")}</Text>
+                </Pressable>
+              </>
+            )}
+          </FormCard>
+        </>
+      );
+    }
+
+    return (
+      <>
+        <SectionTitle title={t("settings")} subtitle={t("settingsSubtitle")} />
+        <FormCard title={t("settings")}>
+          {parametres.map((item) => (
+            <Field key={item.cle} label={item.cle} value={paramDrafts[item.cle] ?? item.valeur ?? ""} onChangeText={(value) => setParamDrafts((drafts) => ({ ...drafts, [item.cle]: value }))} placeholder={item.description ?? ""} />
+          ))}
+          <Pressable style={styles.primary} onPress={() => void submitParametresMobile()}><Text style={styles.primaryText}>{t("saveSettings")}</Text></Pressable>
+        </FormCard>
+      </>
+    );
+  }
+
+  function TransactionFormCard({ type }: { type: "revenu" | "decaissement" }) {
+    const categories = references.categories_transactions.filter((item) => item.nature === type);
+    return (
+      <FormCard title={type === "revenu" ? t("newInstallment") : t("newExpense")}>
+        <ChoiceGroup label={t("activity")} items={references.activites} selected={transactionDraft.activite_id} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, activite_id: value }))} />
+        <ChoiceGroup label={t("category")} items={categories} selected={transactionDraft.categorie_id} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, categorie_id: value }))} />
+        {type === "revenu" && (
+          <ChoiceGroup label={t("linkedDeadline")} items={echeances.map((item) => ({ id: item.id, nom: `${item.activite?.code ?? t("activity")} - ${item.debut_periode ? date(item.debut_periode) : t("period")}` }))} selected={transactionDraft.echeance_id} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, echeance_id: value }))} optional />
+        )}
+        <Field label={t("amount")} value={transactionDraft.montant} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, montant: value }))} keyboardType="numeric" />
+        <Field label={t("date")} value={transactionDraft.date_transaction} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, date_transaction: value }))} placeholder="YYYY-MM-DD" />
+        <ChoiceGroup label={t("payment")} items={paymentOptions} selected={transactionDraft.mode_paiement} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, mode_paiement: value }))} />
+        <Field label={t("noteReceipt")} value={transactionDraft.note} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, note: value }))} multiline />
+        <Pressable style={styles.primary} onPress={() => void submitTransactionRapide(type)}>
+          <Text style={styles.primaryText}>{type === "revenu" ? t("saveInstallment") : t("saveExpense")}</Text>
+        </Pressable>
+      </FormCard>
+    );
+  }
+
+  function QuickAmountCard({ title, actionLabel, onSubmit }: { title: string; actionLabel: string; onSubmit: () => void }) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.muted}>{references.activites[0]?.nom ?? t("noActivities")}</Text>
+        <TextInput style={styles.input} value={montant} onChangeText={setMontant} keyboardType="numeric" placeholder={t("amount")} />
+        <Pressable style={styles.primary} onPress={onSubmit}>
+          <Text style={styles.primaryText}>{actionLabel}</Text>
+        </Pressable>
+      </View>
+    );
+  }
+}
+
+function Splash({ compact = false }: { compact?: boolean }) {
+  const { styles } = useAppTheme();
+  const { t } = useAppLocale();
+  return (
+    <View style={[styles.splash, compact && styles.splashCompact]}>
+      <KoueSpinner compact={compact} />
+      {!compact && <Text style={styles.brand}>KOUE MANAGER</Text>}
+      {!compact && <Text style={styles.muted}>{t("loading")}</Text>}
+    </View>
+  );
+}
+
+function FormCard({ title, children }: { title: string; children: React.ReactNode }) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>{title}</Text>
+      <View style={styles.formStack}>{children}</View>
+    </View>
+  );
+}
+
+function Field({ label, multiline = false, showPassword = false, onTogglePassword, secureTextEntry = false, ...props }: { label: string; multiline?: boolean; showPassword?: boolean; onTogglePassword?: () => void; secureTextEntry?: boolean } & ComponentProps<typeof TextInput>) {
+  const { styles, colors } = useAppTheme();
+  return (
+    <View style={styles.field}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      {secureTextEntry && onTogglePassword ? (
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <TextInput
+            style={[styles.input, multiline && styles.inputMultiline, { flex: 1 }]}
+            multiline={multiline}
+            textAlignVertical={multiline ? "top" : "center"}
+            placeholderTextColor={colors.muted}
+            secureTextEntry={!showPassword}
+            {...props}
+          />
+          <Pressable onPress={onTogglePassword} style={{ position: "absolute", right: 12, padding: 8 }}>
+            <Text style={{ fontSize: 16 }}>{showPassword ? "🙈" : "👁️"}</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <TextInput
+          style={[styles.input, multiline && styles.inputMultiline]}
+          multiline={multiline}
+          textAlignVertical={multiline ? "top" : "center"}
+          placeholderTextColor={colors.muted}
+          secureTextEntry={secureTextEntry}
+          {...props}
+        />
+      )}
+    </View>
+  );
+}
+
+function ChoiceGroup({
+  label,
+  items,
+  selected,
+  onSelect,
+  optional = false,
+}: {
+  label: string;
+  items: Array<{ id: string | number; nom: string; code?: string }>;
+  selected: string;
+  onSelect: (value: string) => void;
+  optional?: boolean;
+}) {
+  const { styles, colors } = useAppTheme();
+  const { t, loading } = useAppLocale();
+  const fontFamily = useAppFontFamily();
+  const selectedValues = selected ? selected.split(",").filter(Boolean) : [];
+  return (
+    <View style={styles.field}>
+      <Text style={styles.inputLabel}>{label}</Text>
+      <MultiSelect
+        data={items.map((item) => {
+          const value = String(item.id);
+          const translatedName = t(value);
+          const displayName = translatedName !== value ? translatedName : item.nom;
+          return { value, label: item.code ? `${item.code} - ${displayName}` : displayName };
+        })}
+        labelField="label"
+        valueField="value"
+        value={selectedValues}
+        onChange={(values) => onSelect(values.join(","))}
+        search
+        placeholder={loading ? t("loadingData") : optional ? t("none") : label}
+        searchPlaceholder={t("filter")}
+        style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, borderColor: colors.line, backgroundColor: colors.bg }}
+        containerStyle={{ borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }}
+        selectedStyle={{ borderRadius: 7, borderColor: colors.blue, backgroundColor: colors.surface }}
+        selectedTextStyle={{ color: colors.text, fontSize: 12, fontFamily }}
+        itemTextStyle={{ color: colors.text, fontSize: 13, fontFamily }}
+        itemContainerStyle={{ backgroundColor: colors.surface }}
+        activeColor={`${colors.blue}22`}
+        placeholderStyle={{ color: colors.muted, fontSize: 13, fontFamily }}
+        inputSearchStyle={{ borderRadius: 8, color: colors.text, borderColor: colors.line, fontFamily }}
+        searchPlaceholderTextColor={colors.muted}
+        fontFamily={fontFamily}
+        renderRightIcon={() => loading ? <ActivityIndicator size="small" color={colors.blue} /> : null}
+        accessibilityLabel={label}
+        mode="modal"
+      />
+    </View>
+  );
+}
+
+function KoueSpinner({ compact = false }: { compact?: boolean }) {
+  const { styles } = useAppTheme();
+  const outer = useRef(new Animated.Value(0)).current;
+  const inner = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const outerLoop = Animated.loop(
+      Animated.timing(outer, {
+        toValue: 1,
+        duration: 1160,
+        easing: linear,
+        useNativeDriver: false,
+      }),
+    );
+    const innerLoop = Animated.loop(
+      Animated.timing(inner, {
+        toValue: 1,
+        duration: 1800,
+        easing: linear,
+        useNativeDriver: false,
+      }),
+    );
+
+    outerLoop.start();
+    innerLoop.start();
+
+    return () => {
+      outerLoop.stop();
+      innerLoop.stop();
+    };
+  }, [inner, outer]);
+
+  const outerRotation = outer.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
+  const innerRotation = inner.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "-360deg"] });
+
+  return (
+    <View style={[styles.spinnerStage, compact && styles.spinnerStageCompact]}>
+      <Animated.View style={[styles.spinnerOrbit, compact && styles.spinnerOrbitCompact, { transform: [{ rotate: outerRotation }] }]}>
+        <View style={[styles.spinnerArrow, styles.spinnerArrowOne, compact && styles.spinnerArrowCompact, compact && styles.spinnerArrowOneCompact]} />
+        <View style={[styles.spinnerArrow, styles.spinnerArrowTwo, compact && styles.spinnerArrowCompact, compact && styles.spinnerArrowTwoCompact]} />
+        <View style={[styles.spinnerArrow, styles.spinnerArrowThree, compact && styles.spinnerArrowCompact, compact && styles.spinnerArrowThreeCompact]} />
+      </Animated.View>
+      <Animated.View style={[styles.spinnerInnerOrbit, compact && styles.spinnerInnerOrbitCompact, { transform: [{ rotate: innerRotation }] }]} />
+      <View style={[styles.spinnerLogoDisk, compact && styles.spinnerLogoDiskCompact]}>
+        <Text style={[styles.spinnerLogoText, compact && styles.spinnerLogoTextCompact]}>KC</Text>
+      </View>
+    </View>
+  );
+}
+
+function SectionTitle({ title, subtitle }: { title: string; subtitle: string }) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.sectionTitle}>
+      <Text style={styles.pageTitle}>{title}</Text>
+      <Text style={styles.muted}>{subtitle}</Text>
+    </View>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string | number }) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.muted}>{label}</Text>
+      <Text style={styles.statValue}>{value}</Text>
+    </View>
+  );
+}
+
+function SkeletonRow() {
+  const { colors } = useAppTheme();
+  const pulse = useRef(new Animated.Value(0.4)).current;
+
+  useEffect(() => {
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 700, easing: linear, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.4, duration: 700, easing: linear, useNativeDriver: true }),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [pulse]);
+
+  const skelColor = colors.line ?? "#dde5ef";
+
+  return (
+    <Animated.View
+      style={{
+        opacity: pulse,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingVertical: 12,
+        paddingHorizontal: 4,
+        borderBottomWidth: 1,
+        borderBottomColor: skelColor + "55",
+        gap: 12,
+      }}
+    >
+      <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: skelColor, flexShrink: 0 }} />
+      <View style={{ flex: 1, gap: 6 }}>
+        <View style={{ height: 12, borderRadius: 6, backgroundColor: skelColor, width: "70%" }} />
+        <View style={{ height: 10, borderRadius: 5, backgroundColor: skelColor, width: "45%" }} />
+      </View>
+      <View style={{ height: 20, width: 52, borderRadius: 10, backgroundColor: skelColor }} />
+    </Animated.View>
+  );
+}
+
+function OfflineLoader({ visible, colors, label }: { visible: boolean; colors: ThemeColors; label: string }) {
+  if (!visible) return null;
+  return (
+    <View style={{ position: "absolute", inset: 0, zIndex: 3000, alignItems: "center", justifyContent: "center", backgroundColor: `${colors.bg}ee` }}>
+      <View style={{ minWidth: 250, padding: 24, alignItems: "center", borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, elevation: 10 }}>
+        <Text style={{ color: colors.text, fontSize: 15, marginBottom: 16 }}>{label}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }} accessibilityLabel={label}>
+          {[0, 1, 2].map((bar) => <View key={bar} style={{ width: 54, height: 7, borderRadius: 999, backgroundColor: colors.green, transform: [{ translateY: bar === 1 ? 8 : 0 }] }} />)}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function DataTable({
+  title,
+  heads,
+  rows,
+  loading = false,
+  empty = "Aucune donnée",
+  pageSize = 15,
+}: {
+  title?: string;
+  heads: string[];
+  rows: (string | number | React.ReactNode)[][];
+  loading?: boolean;
+  empty?: string;
+  pageSize?: number;
+}) {
+  const { styles, colors } = useAppTheme();
+  const { t } = useAppLocale();
+  const [page, setPage] = useState(0);
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Record<number, string>>({});
+  const [sortCol, setSortCol] = useState<number | null>(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  const cellText = (cell: React.ReactNode): string => {
+    if (cell === null || cell === undefined || typeof cell === "boolean") return "";
+    if (typeof cell === "string" || typeof cell === "number") return String(cell);
+    if (Array.isArray(cell)) return cell.map(cellText).join(" ");
+    if (isValidElement(cell)) {
+      const props = cell.props as { value?: React.ReactNode; children?: React.ReactNode };
+      return cellText(props.value ?? props.children);
+    }
+    return "";
+  };
+
+  const indexedRows = useMemo(() => rows.map((row, index) => ({
+    row,
+    index,
+    text: row.map(cellText),
+  })), [rows]);
+  const filterOptions = useMemo(() => heads.map((_, column) => {
+    const values = Array.from(new Set(indexedRows.map((item) => item.text[column]).filter(Boolean)));
+    return values.length > 1 && values.length <= 18 ? values.sort((a, b) => a.localeCompare(b)) : [];
+  }), [heads, indexedRows]);
+  const filteredRows = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    return indexedRows.filter((item) => {
+      const matchesSearch = !normalizedQuery || item.text.join(" ").toLocaleLowerCase().includes(normalizedQuery);
+      const matchesFilters = Object.entries(filters).every(([column, value]) => !value || item.text[Number(column)] === value);
+      return matchesSearch && matchesFilters;
+    });
+  }, [filters, indexedRows, query]);
+  const sortedRows = useMemo(() => {
+    if (sortCol === null) return filteredRows;
+    return [...filteredRows].sort((a, b) => {
+      const comparison = a.text[sortCol].localeCompare(b.text[sortCol], undefined, { numeric: true, sensitivity: "base" });
+      return (sortDir === "asc" ? comparison : -comparison) || a.index - b.index;
+    });
+  }, [filteredRows, sortCol, sortDir]);
+
+  useEffect(() => setPage(0), [query, filters, rows.length, pageSize]);
+
+  const rowCount = sortedRows.length;
+  const totalPages = Math.max(1, Math.ceil(rowCount / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const pagedRows = sortedRows.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const effectiveEmpty = loading ? false : rowCount === 0;
+
+  const COL_WIDTH = 130;
+
+  const pulse = useRef(new Animated.Value(0.4)).current;
+  useEffect(() => {
+    if (!loading) return;
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 700, easing: linear, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.4, duration: 700, easing: linear, useNativeDriver: true }),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [loading, pulse]);
+  const skelColor = colors.line ?? "#dde5ef";
+
+  const handleSort = (column: number) => {
+    if (sortCol === column) {
+      setSortDir((direction) => direction === "asc" ? "desc" : "asc");
+    } else {
+      setSortCol(column);
+      setSortDir("asc");
+    }
+    setPage(0);
+  };
+
+  return (
+    <View style={[styles.card, { padding: 0, paddingBottom: 0, overflow: "hidden" }]}>
+      {title && <Text style={[styles.title, { padding: 16, paddingBottom: 8 }]}>{title}</Text>}
+      <View style={{ padding: 12, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t("tableSearch")}
+          placeholderTextColor={colors.muted}
+          accessibilityLabel={t("tableSearch")}
+          style={{ minHeight: 40, borderWidth: 1, borderColor: colors.line, borderRadius: 7, paddingHorizontal: 12, color: colors.text, backgroundColor: colors.bg }}
+        />
+        {filterOptions.some((options) => options.length > 0) && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {filterOptions.map((options, column) => options.length > 0 && (
+              <View key={heads[column]} style={{ gap: 4 }}>
+                <Text style={{ color: colors.muted, fontSize: 10, textTransform: "uppercase" }}>{heads[column]}</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {["", ...options].map((value) => (
+                    <Pressable
+                      key={value || "all"}
+                      onPress={() => setFilters((current) => ({ ...current, [column]: value }))}
+                      style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6, borderWidth: 1, borderColor: filters[column] === value ? colors.blue : colors.line, backgroundColor: filters[column] === value ? colors.primaryLight : colors.surface }}
+                    >
+                      <Text style={{ color: filters[column] === value ? colors.blue : colors.muted, fontSize: 12 }}>{value || t("all")}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+      
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View style={{ flexDirection: "column", minWidth: "100%" }}>
+          {/* HEAD */}
+          <View style={{ flexDirection: "row", backgroundColor: colors.accentBg, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+            {heads.map((h, i) => (
+              <View key={i} style={{ width: COL_WIDTH, padding: 12, justifyContent: "center" }}>
+                <Pressable onPress={() => handleSort(i)} accessibilityRole="button" accessibilityLabel={`${h} ${t(sortDir === "asc" ? "sortAsc" : "sortDesc")}`}>
+                  <Text style={{ color: sortCol === i ? colors.blue : colors.muted, fontSize: 11, fontWeight: "bold", textTransform: "uppercase" }}>{h} {sortCol === i ? (sortDir === "asc" ? "▲" : "▼") : "⇅"}</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+          
+          {/* SKELETON */}
+          {loading && (
+             <Animated.View style={{ opacity: pulse }}>
+               <View accessibilityLabel={t("loadingData")} style={{ minHeight: 58, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9 }}>
+                 {[0, 1, 2].map((bar) => (
+                   <Animated.View key={bar} style={{ width: 64, height: 7, borderRadius: 999, backgroundColor: colors.green, transform: [{ translateY: bar === 1 ? 8 : 0 }] }} />
+                 ))}
+               </View>
+               {[0, 1, 2].map((r) => (
+                 <View key={r} style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.line }}>
+                    {heads.map((_, i) => (
+                      <View key={i} style={{ width: COL_WIDTH, padding: 14 }}>
+                        <View style={{ height: 12, backgroundColor: skelColor, borderRadius: 4, width: i === 0 ? "80%" : "60%" }} />
+                      </View>
+                    ))}
+                 </View>
+               ))}
+             </Animated.View>
+          )}
+
+          {/* EMPTY */}
+          {effectiveEmpty && !loading && (
+             <View style={{ padding: 24, alignItems: "center", width: heads.length * COL_WIDTH }}>
+               <Text style={{ color: colors.muted, fontStyle: "italic" }}>{empty}</Text>
+             </View>
+          )}
+
+          {/* ROWS */}
+          {!loading && !effectiveEmpty && pagedRows.map((item, i) => (
+             <View key={item.index} style={{ flexDirection: "row", borderBottomWidth: i === pagedRows.length - 1 ? 0 : 1, borderBottomColor: colors.line }}>
+               {item.row.map((cell, j) => (
+                 <View key={j} style={{ width: COL_WIDTH, padding: 12, justifyContent: "center" }}>
+                   {typeof cell === "string" || typeof cell === "number" ? (
+                     <Text style={{ color: colors.text, fontSize: 13 }} numberOfLines={2}>{cell}</Text>
+                   ) : (
+                     cell
+                   )}
+                 </View>
+               ))}
+             </View>
+          ))}
+        </View>
+      </ScrollView>
+      
+      {/* PAGINATION */}
+      {!loading && totalPages > 1 && (
+         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 12, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.surface }}>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{t("totalRows").replace("{{count}}", String(rowCount))}</Text>
+            <View style={{ flexDirection: "row", gap: 10 }}>
+               <Pressable disabled={safePage === 0} onPress={() => setPage(p => p - 1)} style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: safePage === 0 ? colors.accentBg : colors.surface, borderRadius: 6, borderWidth: 1, borderColor: colors.line }}>
+                 <Text style={{ color: safePage === 0 ? colors.muted : colors.text }}>{"<"}</Text>
+               </Pressable>
+               <Text style={{ color: colors.text, fontSize: 13, alignSelf: "center" }}>{safePage + 1} / {totalPages}</Text>
+               <Pressable disabled={safePage === totalPages - 1} onPress={() => setPage(p => p + 1)} style={{ paddingHorizontal: 16, paddingVertical: 8, backgroundColor: safePage === totalPages - 1 ? colors.accentBg : colors.surface, borderRadius: 6, borderWidth: 1, borderColor: colors.line }}>
+                 <Text style={{ color: safePage === totalPages - 1 ? colors.muted : colors.text }}>{">"}</Text>
+               </Pressable>
+            </View>
+         </View>
+      )}
+    </View>
+  );
+}
+
+function ListCard({ title, empty, loading = false, children }: { title: string; empty: string; loading?: boolean; children?: React.ReactNode }) {
+  const { styles } = useAppTheme();
+  const items = Array.isArray(children) ? children.filter(Boolean) : children;
+  const isEmpty = Array.isArray(items) ? items.length === 0 : !items;
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>{title}</Text>
+      {loading ? (
+        <>
+          <SkeletonRow />
+          <SkeletonRow />
+          <SkeletonRow />
+        </>
+      ) : isEmpty ? (
+        <Text style={styles.empty}>{empty}</Text>
+      ) : (
+        items
+      )}
+    </View>
+  );
+}
+
+
+function Pill({ value }: { value: string | number }) {
+  const { styles } = useAppTheme();
+  return <Text style={[styles.pill, { alignSelf: "flex-start" }]} numberOfLines={1}>{value}</Text>;
+}
+
+function DataRow({ title, subtitle, value }: { title: string; subtitle: string; value: string | number }) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.row}>
+      <View style={styles.rowText}>
+        <Text style={styles.rowTitle}>{title}</Text>
+        <Text style={styles.rowSubtitle}>{subtitle}</Text>
+      </View>
+      <Text style={styles.pill} numberOfLines={1}>{value}</Text>
+    </View>
+  );
+}
+
+function ActionRow({
+  title,
+  subtitle,
+  value,
+  actions,
+}: {
+  title: string;
+  subtitle: string;
+  value: string | number;
+  actions: Array<[string, () => void]>;
+}) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.actionRow}>
+      <DataRow title={title} subtitle={subtitle} value={value} />
+      <View style={styles.actionRowButtons}>
+        {actions.map(([label, action]) => (
+          <Pressable key={label} style={[styles.secondary, styles.actionButton]} onPress={action}>
+            <Text style={styles.secondaryText}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function ActionIconButton({ icon, label, danger = false, onPress }: { icon: "edit" | "delete" | "check" | "close"; label: string; danger?: boolean; onPress: () => void }) {
+  const { styles } = useAppTheme();
+  return (
+    <Pressable
+      style={[styles.actionIconButton, danger && styles.actionIconButtonDanger]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      {icon === "edit" ? <EditIcon danger={danger} /> : icon === "delete" ? <DeleteIcon danger={danger} /> : icon === "check" ? <Text style={{ color: danger ? "red" : "#22c55e", fontWeight: "bold" }}>✓</Text> : <Text style={{ color: danger ? "red" : "#64748b", fontWeight: "bold" }}>✕</Text>}
+    </Pressable>
+  );
+}
+
+function EditIcon({ danger = false }: { danger?: boolean }) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.editIcon} pointerEvents="none">
+      <View style={[styles.editIconBody, danger && styles.iconDanger]} />
+      <View style={[styles.editIconTip, danger && styles.iconDangerBorder]} />
+    </View>
+  );
+}
+
+function DeleteIcon({ danger = false }: { danger?: boolean }) {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.deleteIcon} pointerEvents="none">
+      <View style={[styles.deleteIconLid, danger && styles.iconDanger]} />
+      <View style={[styles.deleteIconCan, danger && styles.iconDangerBorder]}>
+        <View style={[styles.deleteIconLine, danger && styles.iconDanger]} />
+        <View style={[styles.deleteIconLine, danger && styles.iconDanger]} />
+      </View>
+    </View>
+  );
+}
+
+function LogoutIcon() {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.logoutIcon} pointerEvents="none">
+      <View style={styles.logoutDoor} />
+      <View style={styles.logoutArrowStem} />
+      <View style={styles.logoutArrowHead} />
+    </View>
+  );
+}
+
+function SyncIcon() {
+  const { styles } = useAppTheme();
+  return (
+    <View style={styles.syncIcon} pointerEvents="none">
+      {/* Arc superieur */}
+      <View style={styles.syncArcTop} />
+      {/* Arc inferieur */}
+      <View style={styles.syncArcBottom} />
+      {/* Fleche haut droite */}
+      <View style={styles.syncArrowTop} />
+      {/* Fleche bas gauche */}
+      <View style={styles.syncArrowBottom} />
+    </View>
+  );
+}
+
+function money(value?: string | number) {
+  return `${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(Number(value ?? 0))} FCFA`;
+}
+
+function date(value: string) {
+  return new Intl.DateTimeFormat("fr-FR").format(new Date(value));
+}
+
+function parseJsonObject(value: string) {
+  const text = value.trim();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function parseSchema(value: string) {
+  return Object.fromEntries(
+    value
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [key, type = "texte"] = line.split(":").map((part) => part.trim());
+        return [key, type];
+      })
+      .filter(([key]) => Boolean(key)),
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: "#f5f7fb" },
+  loginScreen: { flex: 1, backgroundColor: "#061a37" },
+  appContainer: { flex: 1, position: "relative" },
+  content: { padding: 16, gap: 14, paddingBottom: 28 },
+  appHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 12,
+    backgroundColor: "#fff",
+    borderBottomWidth: 1,
+    borderBottomColor: "#dde5ef",
+  },
+  headerLeft: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 8, position: "relative" },
+  logout: {
+    width: 32,
+    height: 32,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#ffebee",
+    borderWidth: 1,
+    borderColor: "#ffcdd2",
+  },
+  syncBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#eaf3ff",
+    borderWidth: 1,
+    borderColor: "#cfe4ff",
+  },
+  syncBtnActive: {
+    backgroundColor: "#fff7e6",
+    borderColor: "#f3b20b",
+  },
+  syncBadge: {
+    position: "absolute",
+    top: 5,
+    right: 5,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: "#f3b20b",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+  },
+  syncBadgeText: { color: "#1c2431", fontSize: 9, fontWeight: "900" },
+  syncTooltip: {
+    position: "absolute",
+    bottom: 50,
+    right: 0,
+    backgroundColor: "#162033",
+    borderRadius: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    zIndex: 99,
+    shadowColor: "#000",
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 8,
+    minWidth: 200,
+  },
+  syncTooltipText: { color: "#fff", fontSize: 12, fontWeight: "700", textAlign: "center" },
+  syncIcon: { width: 22, height: 22, position: "relative", alignItems: "center", justifyContent: "center" },
+  syncArcTop: {
+    position: "absolute",
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 2.5,
+    borderColor: "#0757a6",
+    borderBottomColor: "transparent",
+    borderLeftColor: "transparent",
+    top: 1,
+    left: 1,
+  },
+  syncArcBottom: {
+    position: "absolute",
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 2.5,
+    borderColor: "#0757a6",
+    borderTopColor: "transparent",
+    borderRightColor: "transparent",
+    bottom: 1,
+    right: 1,
+  },
+  syncArrowTop: {
+    position: "absolute",
+    top: 0,
+    right: 2,
+    width: 0,
+    height: 0,
+    borderTopWidth: 5,
+    borderBottomWidth: 5,
+    borderLeftWidth: 5,
+    borderTopColor: "transparent",
+    borderBottomColor: "transparent",
+    borderLeftColor: "#0757a6",
+    transform: [{ rotate: "-45deg" }],
+  },
+  syncArrowBottom: {
+    position: "absolute",
+    bottom: 0,
+    left: 2,
+    width: 0,
+    height: 0,
+    borderTopWidth: 5,
+    borderBottomWidth: 5,
+    borderLeftWidth: 5,
+    borderTopColor: "transparent",
+    borderBottomColor: "transparent",
+    borderLeftColor: "#0757a6",
+    transform: [{ rotate: "135deg" }],
+  },
+  menuToggle: {
+    width: 44,
+    height: 44,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    backgroundColor: "#eaf3ff",
+    borderWidth: 1,
+    borderColor: "#cfe4ff",
+  },
+  menuBar: {
+    width: 22,
+    height: 3,
+    borderRadius: 3,
+    backgroundColor: "#0757a6",
+  },
+  menuOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(0,0,0,0.35)",
+    zIndex: 10,
+  },
+  menuWrap: {
+    position: "absolute",
+    top: 68,
+    left: 0,
+    right: 0,
+    zIndex: 11,
+    gap: 4,
+    padding: 12,
+    backgroundColor: "#fff",
+    borderBottomWidth: 1,
+    borderBottomColor: "#dde5ef",
+    shadowColor: "#000",
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 12,
+  },
+  menuItem: {
+    minHeight: 44,
+    justifyContent: "center",
+    borderRadius: 7,
+    paddingHorizontal: 14,
+    backgroundColor: "#edf2f7",
+  },
+  menuItemActive: { backgroundColor: "#0757a6" },
+  menuText: { color: "#42516a", fontWeight: "800", fontSize: 13 },
+  menuTextActive: { color: "#fff" },
+  submenuWrap: {
+    marginTop: 2,
+    marginLeft: 14,
+    gap: 3,
+    borderLeftWidth: 2,
+    borderLeftColor: "#cfe4ff",
+    paddingLeft: 10,
+  },
+  submenuItem: {
+    minHeight: 38,
+    justifyContent: "center",
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    backgroundColor: "#f0f5ff",
+  },
+  submenuItemActive: { backgroundColor: "#0757a6" },
+  submenuText: { color: "#3a5a8c", fontWeight: "700", fontSize: 13 },
+  submenuTextActive: { color: "#fff" },
+  loginContent: { flexGrow: 1, padding: 22, justifyContent: "center", gap: 22 },
+  loginCircleOne: {
+    position: "absolute",
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    backgroundColor: "rgba(243, 178, 11, 0.24)",
+    top: -86,
+    right: -82,
+  },
+  loginCircleTwo: {
+    position: "absolute",
+    width: 220,
+    height: 220,
+    borderRadius: 110,
+    backgroundColor: "rgba(22, 163, 74, 0.18)",
+    bottom: -72,
+    left: -72,
+  },
+  mobileHero: { gap: 10, alignItems: "flex-start" },
+  mobileLogo: {
+    width: 86,
+    height: 86,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#fff",
+    borderWidth: 3,
+    borderColor: "#f3b20b",
+    shadowColor: "#000",
+    shadowOpacity: 0.25,
+    shadowRadius: 18,
+    elevation: 8,
+  },
+  mobileLogoText: { color: "#0757a6", fontSize: 30, fontWeight: "900" },
+  mobileKicker: {
+    overflow: "hidden",
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    color: "#172554",
+    backgroundColor: "#fde68a",
+    fontSize: 12,
+    fontWeight: "900",
+    textTransform: "uppercase",
+  },
+  mobileTitle: { color: "#fff", fontSize: 42, lineHeight: 44, fontWeight: "900" },
+  mobileSubtitle: { color: "rgba(255,255,255,0.82)", fontSize: 16, lineHeight: 24 },
+  loginCard: {
+    gap: 16,
+    padding: 20,
+    borderRadius: 8,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.72)",
+    shadowColor: "#000",
+    shadowOpacity: 0.22,
+    shadowRadius: 28,
+    elevation: 10,
+  },
+  loginCardTitle: { color: "#0b2144", fontSize: 26, fontWeight: "900" },
+  loginCardText: { marginTop: 5, color: "#708094", lineHeight: 21 },
+  inputGroup: { gap: 7 },
+  inputLabel: { color: "#26384f", fontSize: 13, fontWeight: "800" },
+  loginInput: {
+    height: 54,
+    borderWidth: 1,
+    borderColor: "#cbd7e6",
+    borderRadius: 7,
+    paddingHorizontal: 14,
+    backgroundColor: "#f8fbff",
+    color: "#162033",
+    fontSize: 16,
+  },
+  loginPrimary: {
+    minHeight: 56,
+    borderRadius: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#0757a6",
+    shadowColor: "#0757a6",
+    shadowOpacity: 0.26,
+    shadowRadius: 16,
+    elevation: 5,
+  },
+  loginBadges: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  loginBadge: {
+    overflow: "hidden",
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    color: "#0757a6",
+    backgroundColor: "#eaf3ff",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  splash: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  splashCompact: { flex: 0, paddingVertical: 12 },
+  spinnerStage: { width: 188, height: 188, alignItems: "center", justifyContent: "center" },
+  spinnerStageCompact: { width: 96, height: 96 },
+  spinnerOrbit: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 94,
+    borderWidth: 8,
+    borderColor: "#f3b20b",
+    borderTopColor: "transparent",
+    shadowColor: "#000",
+    shadowOpacity: 0.22,
+    shadowRadius: 22,
+    elevation: 8,
+  },
+  spinnerOrbitCompact: { borderRadius: 48, borderWidth: 5 },
+  spinnerInnerOrbit: {
+    position: "absolute",
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    borderWidth: 5,
+    borderColor: "#4a3cd7",
+    borderRightColor: "transparent",
+  },
+  spinnerInnerOrbitCompact: { width: 42, height: 42, borderRadius: 21, borderWidth: 3 },
+  spinnerLogoDisk: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.96)",
+  },
+  spinnerLogoDiskCompact: { width: 38, height: 38, borderRadius: 19 },
+  spinnerLogoText: { color: "#0757a6", fontSize: 24, fontWeight: "900" },
+  spinnerLogoTextCompact: { fontSize: 13 },
+  spinnerArrow: {
+    position: "absolute",
+    width: 0,
+    height: 0,
+    borderTopWidth: 12,
+    borderBottomWidth: 12,
+    borderLeftWidth: 24,
+    borderTopColor: "transparent",
+    borderBottomColor: "transparent",
+    borderLeftColor: "#f3b20b",
+  },
+  spinnerArrowCompact: { borderTopWidth: 7, borderBottomWidth: 7, borderLeftWidth: 14 },
+  spinnerArrowOne: { left: 24, top: 20, transform: [{ rotate: "138deg" }] },
+  spinnerArrowTwo: { left: 14, bottom: 32, transform: [{ rotate: "14deg" }] },
+  spinnerArrowThree: { right: 8, top: 86 },
+  spinnerArrowOneCompact: { left: 12, top: 10 },
+  spinnerArrowTwoCompact: { left: 7, bottom: 16 },
+  spinnerArrowThreeCompact: { right: 4, top: 42 },
+  brand: { fontSize: 24, fontWeight: "900", color: "#0757a6" },
+  muted: { color: "#708094" },
+  sectionTitle: { gap: 4 },
+  pageTitle: { fontSize: 27, fontWeight: "900", color: "#162033" },
+  card: { backgroundColor: "#fff", borderRadius: 8, padding: 16, gap: 12, borderWidth: 1, borderColor: "#dde5ef" },
+  title: { fontSize: 18, fontWeight: "800", color: "#162033" },
+  formStack: { gap: 12 },
+  field: { gap: 7 },
+  input: { minHeight: 46, borderWidth: 1, borderColor: "#dde5ef", borderRadius: 7, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: "#fff", color: "#162033" },
+  inputMultiline: { minHeight: 92 },
+  choiceWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  choiceChip: {
+    maxWidth: "100%",
+    minHeight: 36,
+    justifyContent: "center",
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "#dde5ef",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: "#f8fafc",
+  },
+  choiceChipActive: { borderColor: "#0757a6", backgroundColor: "#0757a6" },
+  choiceText: { maxWidth: 220, color: "#42516a", fontSize: 12, fontWeight: "800" },
+  choiceTextActive: { color: "#fff" },
+  checkRow: {
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 1,
+    borderColor: "#dde5ef",
+    borderRadius: 7,
+    paddingHorizontal: 12,
+    backgroundColor: "#f8fafc",
+  },
+  checkBox: { width: 18, height: 18, borderRadius: 5, borderWidth: 2, borderColor: "#9aa8ba", backgroundColor: "#fff" },
+  checkBoxActive: { borderColor: "#0757a6", backgroundColor: "#0757a6" },
+  checkText: { color: "#42516a", fontWeight: "800" },
+  primary: { minHeight: 46, borderRadius: 7, alignItems: "center", justifyContent: "center", backgroundColor: "#0757a6" },
+  primaryText: { color: "#fff", fontWeight: "800" },
+  secondary: { minHeight: 46, borderRadius: 7, alignItems: "center", justifyContent: "center", backgroundColor: "#f3b20b" },
+  secondaryText: { color: "#1c2431", fontWeight: "800" },
+  actionRow: { borderBottomWidth: 1, borderBottomColor: "#edf2f7", paddingBottom: 10, gap: 8 },
+  actionRowButtons: { flexDirection: "row", gap: 8 },
+  actionButton: { flex: 1, minHeight: 40 },
+
+  logoutIcon: { position: "relative", width: 25, height: 25 },
+  logoutDoor: {
+    position: "absolute",
+    left: 2,
+    top: 3,
+    width: 10,
+    height: 19,
+    borderWidth: 2,
+    borderRightWidth: 0,
+    borderColor: "#0757a6",
+    borderRadius: 2,
+  },
+  logoutArrowStem: {
+    position: "absolute",
+    left: 9,
+    top: 12,
+    width: 13,
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: "#0757a6",
+  },
+  logoutArrowHead: {
+    position: "absolute",
+    right: 2,
+    top: 8,
+    width: 8,
+    height: 8,
+    borderTopWidth: 2,
+    borderRightWidth: 2,
+    borderColor: "#0757a6",
+    transform: [{ rotate: "45deg" }],
+  },
+  stats: { flexDirection: "row", gap: 10 },
+  stat: { flex: 1, backgroundColor: "#fff", borderRadius: 8, padding: 12, borderWidth: 1, borderColor: "#dde5ef" },
+  statValue: { marginTop: 6, fontSize: 16, fontWeight: "900", color: "#162033" },
+  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#edf2f7" },
+  rowText: { flex: 1, minWidth: 0 },
+  rowTitle: { color: "#162033", fontWeight: "800" },
+  rowSubtitle: { marginTop: 3, color: "#708094", fontSize: 12 },
+  empty: { color: "#708094", paddingVertical: 10 },
+  pill: {
+    maxWidth: 124,
+    overflow: "hidden",
+    borderRadius: 20,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: "#fef3c7",
+    color: "#854d0e",
+    fontWeight: "800",
+    fontSize: 12,
+  },
+});
+

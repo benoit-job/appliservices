@@ -154,8 +154,8 @@ class ChartDataService
             'debut' => $periode['debut'],
             'fin' => $periode['fin'],
             'granularite' => $filtres['granularite'] ?? 'jour',
-            'activite_id' => isset($filtres['activite_id']) ? (int) $filtres['activite_id'] : null,
-            'type_transaction' => $filtres['type_transaction'] ?? null,
+            'activite_ids' => array_values(array_map('intval', $filtres['activite_ids'] ?? [])),
+            'type_transaction' => $filtres['type_transactions'] ?? [],
         ];
     }
 
@@ -169,8 +169,8 @@ class ChartDataService
             ->where('statut_validation', 'valide')
             ->whereBetween('date_transaction', [$periode['debut'], $periode['fin']]);
 
-        if (! empty($filtres['activite_id'])) {
-            $query->where('activite_id', $filtres['activite_id']);
+        if (! empty($filtres['activite_ids'])) {
+            $this->appliquerFiltreActivites($query, $filtres['activite_ids']);
         }
 
         $rows = $query->get(['type', 'montant', 'date_transaction']);
@@ -283,13 +283,11 @@ class ChartDataService
             ->where('statut_validation', 'valide')
             ->whereBetween('date_transaction', [$periode['debut'], $periode['fin']]);
 
-        if (! empty($filtres['activite_id'])) {
-            $query->where('activite_id', $filtres['activite_id']);
+        if (! empty($filtres['activite_ids'])) {
+            $this->appliquerFiltreActivites($query, $filtres['activite_ids']);
         }
-        if (! empty($filtres['type_transaction'])) {
-            $query->where('type', $filtres['type_transaction']);
-        } else {
-            $query->where('type', 'decaissement');
+        if (! empty($filtres['type_transactions'])) {
+            $query->whereIn('type', $filtres['type_transactions']);
         }
 
         $groupes = $query->get()
@@ -306,8 +304,8 @@ class ChartDataService
         $query = EcheanceVersement::query()
             ->whereBetween('fin_periode', [$periode['debut'], $periode['fin']]);
 
-        if (! empty($filtres['activite_id'])) {
-            $query->where('activite_id', $filtres['activite_id']);
+        if (! empty($filtres['activite_ids'])) {
+            $this->appliquerFiltreActivites($query, $filtres['activite_ids']);
         }
 
         $groupes = $query->get()
@@ -333,8 +331,8 @@ class ChartDataService
     {
         $query = ArticleInventaire::query()->with('activite:id,nom');
 
-        if (! empty($filtres['activite_id'])) {
-            $query->where('activite_id', $filtres['activite_id']);
+        if (! empty($filtres['activite_ids'])) {
+            $this->appliquerFiltreActivites($query, $filtres['activite_ids']);
         }
 
         $groupes = $query->get()
@@ -366,11 +364,11 @@ class ChartDataService
             ->where('statut_validation', 'valide')
             ->whereBetween('date_transaction', [$periode['debut'], $periode['fin']]);
 
-        if (! empty($filtres['activite_id'])) {
-            $query->where('activite_id', $filtres['activite_id']);
+        if (! empty($filtres['activite_ids'])) {
+            $this->appliquerFiltreActivites($query, $filtres['activite_ids']);
         }
-        if (! empty($filtres['type_transaction'])) {
-            $query->where('type', $filtres['type_transaction']);
+        if (! empty($filtres['type_transactions'])) {
+            $query->whereIn('type', $filtres['type_transactions']);
         }
 
         $groupes = $query->get()
@@ -433,11 +431,24 @@ class ChartDataService
     private function activitesFiltrees(array $filtres): Collection
     {
         $query = Activite::query()->orderBy('nom');
-        if (! empty($filtres['activite_id'])) {
-            $query->where('id', $filtres['activite_id']);
+        if (! empty($filtres['activite_ids'])) {
+            $query->whereIn('id', $filtres['activite_ids']);
         }
 
         return $query->get(['id', 'nom', 'code']);
+    }
+
+    /** @param list<int> $ids */
+    private function appliquerFiltreActivites($query, array $ids): void
+    {
+        $query->where(function ($activities) use ($ids) {
+            $activities->whereIn('activite_id', $ids)
+                ->orWhere(function ($selected) use ($ids) {
+                    foreach ($ids as $id) {
+                        $selected->orWhereJsonContains('select_values->activite_id', (string) $id);
+                    }
+                });
+        });
     }
 
     /** @return list<string> */

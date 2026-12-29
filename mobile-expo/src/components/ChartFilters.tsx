@@ -1,5 +1,6 @@
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { AppText as Text, AppTextInput as TextInput } from "./GlobalTypography";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { MultiSelect } from "react-native-element-dropdown";
+import { AppText as Text, AppTextInput as TextInput, useAppFontFamily } from "./GlobalTypography";
 import type { ThemeColors } from "../../themes";
 import type { ActiviteRef, ChartFilters } from "../types/charts";
 import { TYPES_GRAPHIQUES } from "../types/charts";
@@ -11,13 +12,15 @@ type Props = {
   onApply: () => void;
   colors: ThemeColors;
   t: (key: string) => string;
+  loading?: boolean;
 };
 
 type FilterStyles = ReturnType<typeof createStyles>;
 
-export function ChartFiltersBar({ filters, activites, onChange, onApply, colors, t }: Props) {
+export function ChartFiltersBar({ filters, activites, onChange, onApply, colors, t, loading = false }: Props) {
   const selectedTypes = filters.types_graphiques ?? [];
   const styles = createStyles(colors);
+  const fontFamily = useAppFontFamily();
 
   function toggleType(id: string) {
     const next = selectedTypes.includes(id)
@@ -69,20 +72,30 @@ export function ChartFiltersBar({ filters, activites, onChange, onApply, colors,
       </Field>
 
       <Field label={t("activity")} styles={styles}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View style={styles.chips}>
-            <Chip label={t("allActivities")} active={!filters.activite_id} onPress={() => onChange({ ...filters, activite_id: "" })} styles={styles} />
-            {activites.map((activite) => (
-              <Chip
-                key={activite.id}
-                label={activite.nom}
-                active={filters.activite_id === String(activite.id)}
-                onPress={() => onChange({ ...filters, activite_id: String(activite.id) })}
-                styles={styles}
-              />
-            ))}
-          </View>
-        </ScrollView>
+        <MultiSelect
+          data={activites.map((activite) => ({ label: activite.nom, value: String(activite.id) }))}
+          labelField="label"
+          valueField="value"
+          search
+          value={filters.activite_id}
+          onChange={(value) => onChange({ ...filters, activite_id: value })}
+          placeholder={loading ? t("loadingData") : t("allActivities")}
+          searchPlaceholder={t("filter")}
+          style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, borderColor: colors.line, backgroundColor: colors.bg }}
+          containerStyle={{ borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }}
+          selectedStyle={{ borderRadius: 7, borderColor: colors.blue, backgroundColor: colors.surface }}
+          selectedTextStyle={{ color: colors.text, fontSize: 12, fontFamily }}
+          itemTextStyle={{ color: colors.text, fontSize: 13, fontFamily }}
+          itemContainerStyle={{ backgroundColor: colors.surface }}
+          activeColor={`${colors.blue}22`}
+          placeholderStyle={{ color: colors.muted, fontSize: 13, fontFamily }}
+          inputSearchStyle={{ borderRadius: 8, color: colors.text, borderColor: colors.line, fontFamily }}
+          fontFamily={fontFamily}
+          searchPlaceholderTextColor={colors.muted}
+          renderRightIcon={() => loading ? <ActivityIndicator size="small" color={colors.blue} /> : null}
+          accessibilityLabel={t("activity")}
+          mode="modal"
+        />
       </Field>
 
       <Field label={t("transactionType")} styles={styles}>
@@ -95,8 +108,13 @@ export function ChartFiltersBar({ filters, activites, onChange, onApply, colors,
             <Chip
               key={value || "all"}
               label={label}
-              active={filters.type_transaction === value}
-              onPress={() => onChange({ ...filters, type_transaction: value })}
+              active={value ? filters.type_transaction.length === 0 || filters.type_transaction.includes(value) : filters.type_transaction.length === 0}
+              onPress={() => {
+                if (!value) return onChange({ ...filters, type_transaction: [] });
+                const current = filters.type_transaction;
+                const next = current.includes(value) ? current.filter((type) => type !== value) : [...current, value];
+                onChange({ ...filters, type_transaction: next });
+              }}
               styles={styles}
             />
           ))}

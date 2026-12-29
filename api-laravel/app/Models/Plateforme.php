@@ -21,12 +21,14 @@ class Plateforme extends Model
         'limite_activites',
         'image_url',
         'options',
+        'select_values',
     ];
 
     protected $casts = [
         'limite_utilisateurs' => 'integer',
         'limite_activites' => 'integer',
         'options' => 'array',
+        'select_values' => 'array',
     ];
 
     public function utilisateurs(): HasMany

@@ -36,6 +36,10 @@ function useFontFamily() {
   return fonts.find((font) => font.id === id)?.nativeFamily;
 }
 
+export function useAppFontFamily() {
+  return useFontFamily();
+}
+
 export function AppText({ style, ...props }: TextProps) {
   const fontFamily = useFontFamily();
   return <NativeText {...props} style={[fontFamily ? { fontFamily } : undefined, style]} />;

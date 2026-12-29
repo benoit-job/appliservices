@@ -24,12 +24,14 @@ class Transaction extends Model
         'valide_par',
         'valide_le',
         'note',
+        'select_values',
     ];
 
     protected $casts = [
         'montant' => 'decimal:2',
         'date_transaction' => 'date',
         'valide_le' => 'datetime',
+        'select_values' => 'array',
     ];
 
     public function activite(): BelongsTo

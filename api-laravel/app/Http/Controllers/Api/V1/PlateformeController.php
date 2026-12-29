@@ -106,6 +106,7 @@ class PlateformeController extends ApiController
 
     private function valider(Request $request, ?int $id = null, bool $avecUtilisateurDefaut = true): array
     {
+        $this->normaliserSelectsMultiples($request, ['statut']);
         $regles = [
             'nom' => ['required', 'string', 'max:180'],
             'slug' => ['nullable', 'string', 'max:120', Rule::unique('plateformes', 'slug')->ignore($id)],
@@ -118,6 +119,7 @@ class PlateformeController extends ApiController
             'image_url' => ['nullable', 'string', 'max:255'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'options' => ['nullable', 'array'],
+            'select_values' => ['nullable', 'array'],
         ];
 
         if ($avecUtilisateurDefaut) {

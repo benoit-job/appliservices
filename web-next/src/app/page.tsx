@@ -2,6 +2,7 @@
 
 import { CSSProperties, FormEvent, ReactNode, isValidElement, useEffect, useMemo, useRef, useState } from "react";
 import Swal from "sweetalert2";
+import ReactSelect from "react-select";
 import { type Language, getTranslation } from "./translations";
 import { ChartGrid } from "../components/ChartPanel";
 import { ChartFiltersBar, defaultChartFilters, filtersToQuery } from "../components/ChartFilters";
@@ -13,7 +14,7 @@ import { applyTheme, DEFAULT_THEME_ID, THEME_STORAGE_KEY, themes, type ThemeId }
 type ApiResponse<T> = T & { statut: "ok" | "erreur"; message?: string };
 type Permission = { id: number; nom: string; slug: string; roles?: Role[] };
 type Role = { id: number; nom: string; slug?: string; description?: string; permissions?: Permission[] };
-type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; derniere_connexion?: string; role?: { nom: string }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
+type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; derniere_connexion?: string; role?: { nom: string }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug: string; a_versement_recurrent: boolean; frequence_versement: string; schema_champs?: Record<string, string> | null; icone?: string; couleur?: string; actif: boolean; activites_count?: number };
 type Activite = { id: number; type_activite_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; attributs?: Record<string, unknown>; type_activite?: { nom: string; couleur?: string }; gerant?: { nom: string; email: string } };
@@ -199,8 +200,8 @@ export default function Home() {
           setChartFilters((prev) => ({
             ...prev,
             ...response.filtres,
-            activite_id: String(response.filtres.activite_id ?? ""),
-            type_transaction: String(response.filtres.type_transaction ?? ""),
+            activite_id: response.filtres.activite_id ?? [],
+            type_transaction: response.filtres.type_transaction ?? [],
           }));
         }
       }
@@ -302,7 +303,8 @@ export default function Home() {
       email: profileForm.email,
       telephone: profileForm.telephone,
       statut: profileForm.statut || "actif",
-      role_id: user.role_id ?? undefined,
+      role_id: user.select_values?.role_id ?? (user.role_id ? [String(user.role_id)] : undefined),
+      select_values: user.select_values ?? undefined,
     };
 
     await api(`utilisateurs/${user.id}`, { method: "PUT", body: JSON.stringify(payload) });
@@ -390,8 +392,9 @@ export default function Home() {
   async function submitMouvementArticle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
-    const articleId = String(data.article_id);
-    await api(`inventaire/${articleId}/mouvements`, { method: "POST", body: JSON.stringify(data) });
+    const articleIds = String(data.article_id ?? "").split(",").filter(Boolean);
+    const articleId = articleIds[0];
+    await api(`inventaire/${articleId}/mouvements`, { method: "POST", body: JSON.stringify({ ...data, article_inventaire_id: articleIds }) });
     event.currentTarget.reset();
     await chargerRoute("inventaire");
   }
@@ -793,7 +796,7 @@ export default function Home() {
     if (route === "vue-ensemble") {
       return <>
         <PageTitle title={t("overview")} subtitle={t("overviewDesc")} />
-        <ChartFiltersBar filters={chartFiltersDraft} activites={refs.activites} onChange={setChartFiltersDraft} onApply={() => void appliquerFiltresGraphiques()} t={t} />
+        <ChartFiltersBar filters={chartFiltersDraft} activites={refs.activites} onChange={setChartFiltersDraft} onApply={() => void appliquerFiltresGraphiques()} t={t} loading={loading} />
         <ChartGrid graphiques={vueEnsemble} />
       </>;
     }
@@ -804,13 +807,13 @@ export default function Home() {
         <Grid>
           <Panel title={t("newActivity") ?? "Nouvelle activité"}>
             <form className="form compact" onSubmit={submitActivite}>
-              <Select name="type_activite_id" label="Type" items={refs.types_activites} />
-              <Select name="gerant_utilisateur_id" label="Gérant assigné" items={refs.utilisateurs} optional />
+              <Select name="type_activite_id" label="Type" items={refs.types_activites} loading={loading} />
+              <Select name="gerant_utilisateur_id" label="Gérant assigné" items={refs.utilisateurs} optional loading={loading} />
               <input name="code" placeholder="Code" required />
               <input name="nom" placeholder="Nom de l’activité" required />
               <input name="montant_versement" type="number" placeholder="Versement attendu" defaultValue={0} />
               <input name="date_demarrage" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
-              <select name="statut" defaultValue="actif"><option value="actif">Actif</option><option value="en_pause">En pause</option><option value="cede">Cédé</option><option value="cloture">Clôturé</option></select>
+              <OptionSelect name="statut" label="Statut" defaultValue="actif" items={[{ value: "actif", label: "Actif" }, { value: "en_pause", label: "En pause" }, { value: "cede", label: "Cédé" }, { value: "cloture", label: "Clôturé" }]} loading={loading} />
               <textarea name="attributs" placeholder='Attributs JSON, ex. {"plaque":"1234CI","marque":"Yamaha"}' />
               <button className="btn primary">Enregistrer</button>
             </form>
@@ -830,12 +833,12 @@ export default function Home() {
         <Grid>
           <Panel title="Nouveau versement">
             <form className="form compact" onSubmit={(e) => submitTransaction(e, "revenu")}>
-              <Select name="activite_id" label="Activité" items={refs.activites} />
-              <Select name="categorie_id" label="Catégorie" items={refs.categories_transactions.filter((c) => c.nature === "revenu")} />
-              <Select name="echeance_id" label="Échéance liée" items={echeances.map((e) => ({ id: e.id, nom: `${e.activite?.code ?? "Activité"} · ${date(e.debut_periode)}` }))} optional />
+              <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
+              <Select name="categorie_id" label="Catégorie" items={refs.categories_transactions.filter((c) => c.nature === "revenu")} loading={loading} />
+              <Select name="echeance_id" label="Échéance liée" items={echeances.map((e) => ({ id: e.id, nom: `${e.activite?.code ?? "Activité"} · ${date(e.debut_periode)}` }))} optional loading={loading} />
               <input name="montant" type="number" placeholder="Montant" required />
               <input name="date_transaction" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
-              <PaymentSelect />
+              <PaymentSelect loading={loading} />
               <input name="justificatif" type="file" accept=".jpg,.jpeg,.png,.pdf" />
               <textarea name="note" placeholder="Note ou référence du reçu" />
               <button className="btn primary">Enregistrer</button>
@@ -856,11 +859,11 @@ export default function Home() {
         <Grid>
           <Panel title="Nouvelle dépense">
             <form className="form compact" onSubmit={(e) => submitTransaction(e, "decaissement")}>
-              <Select name="activite_id" label="Activité" items={refs.activites} />
-              <Select name="categorie_id" label="Catégorie" items={refs.categories_transactions.filter((c) => c.nature === "decaissement")} />
+              <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
+              <Select name="categorie_id" label="Catégorie" items={refs.categories_transactions.filter((c) => c.nature === "decaissement")} loading={loading} />
               <input name="montant" type="number" placeholder="Montant" required />
               <input name="date_transaction" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
-              <PaymentSelect />
+              <PaymentSelect loading={loading} />
               <input name="justificatif" type="file" accept=".jpg,.jpeg,.png,.pdf" />
               <textarea name="note" placeholder="Motif, fournisseur ou commentaire" />
               <button className="btn primary">Enregistrer</button>
@@ -881,9 +884,9 @@ export default function Home() {
         <Grid>
           <Panel title={t("newArticle") ?? "Nouvel article"}>
             <form className="form compact" onSubmit={submitArticle}>
-              <Select name="activite_id" label="Activité" items={refs.activites} />
+              <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
               <input name="nom" placeholder="Nom" required />
-              <select name="type_article"><option value="bien_durable">Bien durable</option><option value="stock_consommable">Stock consommable</option><option value="cheptel">Cheptel</option></select>
+              <OptionSelect name="type_article" label="Type article" defaultValue="bien_durable" items={[{ value: "bien_durable", label: "Bien durable" }, { value: "stock_consommable", label: "Stock consommable" }, { value: "cheptel", label: "Cheptel" }]} loading={loading} />
               <input name="quantite" type="number" placeholder="Quantité" defaultValue={1} />
               <input name="unite" placeholder="Unité" defaultValue="unite" />
               <input name="valeur_unitaire" type="number" placeholder="Valeur unitaire" defaultValue={0} />
@@ -893,8 +896,8 @@ export default function Home() {
           </Panel>
           <Panel title={t("stockMovement") ?? "Mouvement de stock"}>
             <form className="form compact" onSubmit={submitMouvementArticle}>
-              <Select name="article_id" label="Article" items={articles} />
-              <select name="type_mouvement"><option value="entree">Entrée</option><option value="sortie">Sortie</option><option value="ajustement">Ajustement</option></select>
+              <Select name="article_id" label="Article" items={articles} loading={loading} />
+              <OptionSelect name="type_mouvement" label="Type mouvement" defaultValue="entree" items={[{ value: "entree", label: "Entrée" }, { value: "sortie", label: "Sortie" }, { value: "ajustement", label: "Ajustement" }]} loading={loading} />
               <input name="quantite" type="number" step="0.01" placeholder="Quantité" required />
               <input name="motif" placeholder="Motif" required />
               <input name="date_mouvement" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
@@ -939,7 +942,7 @@ export default function Home() {
             <form className="form compact" onSubmit={submitTypeActivite}>
               <input name="nom" placeholder="Nom du type" required />
               <input name="slug" placeholder="Slug optionnel" />
-              <select name="frequence_versement" defaultValue="aucun"><option value="aucun">Aucun versement</option><option value="journalier">Journalier</option><option value="hebdomadaire">Hebdomadaire</option><option value="mensuel">Mensuel</option></select>
+              <OptionSelect name="frequence_versement" label="Fréquence" defaultValue="aucun" items={[{ value: "aucun", label: "Aucun versement" }, { value: "journalier", label: "Journalier" }, { value: "hebdomadaire", label: "Hebdomadaire" }, { value: "mensuel", label: "Mensuel" }]} loading={loading} />
               <label className="check-row"><input name="a_versement_recurrent" type="checkbox" /> Versement récurrent</label>
               <input name="icone" placeholder="Icône ou code visuel" />
               <input name="couleur" placeholder="Couleur, ex. #0757a6" />
@@ -962,7 +965,7 @@ export default function Home() {
         <Grid>
           <Panel title={t("newUser") ?? "Nouvel utilisateur"}>
             <form className="form compact" onSubmit={submitUtilisateur}>
-              <Select name="role_id" label="Rôle" items={roles.length > 0 ? roles : refs.roles} />
+              <Select name="role_id" label="Rôle" items={roles.length > 0 ? roles : refs.roles} loading={loading} />
               <input name="nom" placeholder="Nom complet" required />
               <input name="email" type="email" placeholder="Email" required />
               <div style={{ position: "relative" }}>
@@ -970,7 +973,7 @@ export default function Home() {
                 <button type="button" className="password-toggle" onClick={() => setShowUserPassword(!showUserPassword)} aria-label={showUserPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"} style={{ position: "absolute", right: "10px", top: "50%", transform: "translateY(-50%)", border: "0", background: "none", cursor: "pointer", fontSize: "18px" }}>{showUserPassword ? "🙈" : "👁️"}</button>
               </div>
               <input name="telephone" placeholder="Téléphone" />
-              <select name="statut" defaultValue="actif"><option value="actif">Actif</option><option value="suspendu">Suspendu</option><option value="desactive">Désactivé</option></select>
+              <OptionSelect name="statut" label="Statut" defaultValue="actif" items={[{ value: "actif", label: "Actif" }, { value: "suspendu", label: "Suspendu" }, { value: "desactive", label: "Désactivé" }]} loading={loading} />
               <button className="btn primary">Enregistrer</button>
             </form>
           </Panel>
@@ -1240,11 +1243,16 @@ export default function Home() {
                   <label className="field-group"><span>Email</span><input type="email" value={profileForm.email} onChange={(event) => setProfileForm((prev) => ({ ...prev, email: event.target.value }))} /></label>
                   <label className="field-group"><span>Téléphone</span><input value={profileForm.telephone} onChange={(event) => setProfileForm((prev) => ({ ...prev, telephone: event.target.value }))} /></label>
                   <label className="field-group"><span>Statut</span>
-                    <select value={profileForm.statut} onChange={(event) => setProfileForm((prev) => ({ ...prev, statut: event.target.value }))}>
-                      <option value="actif">Actif</option>
-                      <option value="suspendu">Suspendu</option>
-                      <option value="desactive">Désactivé</option>
-                    </select>
+                    <ReactSelect
+                      className="koue-multi-select"
+                      classNamePrefix="koue-select"
+                      isMulti
+                      closeMenuOnSelect={false}
+                      hideSelectedOptions={false}
+                      options={[{ value: "actif", label: "Actif" }, { value: "suspendu", label: "Suspendu" }, { value: "desactive", label: "Désactivé" }]}
+                      value={profileForm.statut.split(",").filter(Boolean).map((value) => ({ value, label: value }))}
+                      onChange={(items) => setProfileForm((prev) => ({ ...prev, statut: items.map((item) => item.value).join(",") }))}
+                    />
                   </label>
                 </div>
                 <div className="action-row">
@@ -1481,7 +1489,7 @@ function Table({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<Record<number, string>>({});
+  const [filters, setFilters] = useState<Record<number, string[]>>({});
   const labels = getDataTableLabels();
 
   const indexedRows = useMemo(() => rows.map((cells, index) => ({
@@ -1497,7 +1505,7 @@ function Table({
     const normalizedQuery = normalizeText(query);
     return indexedRows.filter((row) => {
       const matchesSearch = !normalizedQuery || normalizeText(row.text.join(" ")).includes(normalizedQuery);
-      const matchesFilters = Object.entries(filters).every(([key, value]) => !value || row.text[Number(key)] === value);
+      const matchesFilters = Object.entries(filters).every(([key, values]) => !values.length || values.includes(row.text[Number(key)]));
       return matchesSearch && matchesFilters;
     });
   }, [filters, indexedRows, query]);
@@ -1542,16 +1550,20 @@ function Table({
         />
         <div className="koue-dt-filters">
           {filterOptions.map((options, index) => options.length > 0 && (
-            <select
+            <ReactSelect
               key={heads[index]}
-              className="koue-dt-filter"
-              value={filters[index] ?? ""}
-              onChange={(event) => setFilters((current) => ({ ...current, [index]: event.target.value }))}
+              className="koue-dt-filter koue-multi-select"
+              classNamePrefix="koue-select"
+              isMulti
+              isLoading={loading}
+              closeMenuOnSelect={false}
+              hideSelectedOptions={false}
+              placeholder={`${labels.all} · ${heads[index]}`}
+              options={options.map((option) => ({ value: option, label: option }))}
+              value={(filters[index] ?? []).map((option) => ({ value: option, label: option }))}
+              onChange={(selected) => setFilters((current) => ({ ...current, [index]: selected.map((item) => item.value) }))}
               aria-label={`${labels.filter} ${heads[index]}`}
-            >
-              <option value="">{labels.all} · {heads[index]}</option>
-              {options.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
+            />
           ))}
         </div>
       </div>
@@ -1762,12 +1774,64 @@ function compareCellText(a: string, b: string, direction: "asc" | "desc") {
   return direction === "asc" ? result : -result;
 }
 
-function Select({ name, label, items, optional = false }: { name: string; label: string; items: Named[]; optional?: boolean }) {
-  return <select name={name} aria-label={label} required={!optional}><option value="">{label}</option>{items.map((item) => <option value={item.id} key={item.id}>{item.nom}</option>)}</select>;
+function selectMessage(key: "loadingData" | "noResults") {
+  const stored = typeof window === "undefined" ? null : window.localStorage.getItem("koue_lang");
+  const currentLanguage = stored === "en" || stored === "es" ? stored : "fr";
+  return getTranslation(currentLanguage, key);
 }
 
-function PaymentSelect() {
-  return <select name="mode_paiement"><option value="especes">Espèces</option><option value="mobile_money">Mobile Money</option><option value="banque">Banque</option><option value="autre">Autre</option></select>;
+function Select({ name, label, items, optional = false, loading = false }: { name: string; label: string; items: Named[]; optional?: boolean; loading?: boolean }) {
+  return <ReactSelect
+    className="koue-multi-select"
+    classNamePrefix="koue-select"
+    aria-label={label}
+    isMulti
+    isLoading={loading}
+    isClearable
+    closeMenuOnSelect={false}
+    hideSelectedOptions={false}
+    required={!optional}
+    placeholder={label}
+    noOptionsMessage={() => selectMessage(loading ? "loadingData" : "noResults")}
+    loadingMessage={() => selectMessage("loadingData")}
+    options={items.map((item) => ({ value: String(item.id), label: item.nom }))}
+    name={name}
+  />;
+}
+
+function OptionSelect({ name, label, items, defaultValue = "", loading = false }: { name: string; label: string; items: Array<{ value: string; label: string }>; defaultValue?: string; loading?: boolean }) {
+  return <ReactSelect
+    className="koue-multi-select"
+    classNamePrefix="koue-select"
+    aria-label={label}
+    isMulti
+    isLoading={loading}
+    closeMenuOnSelect={false}
+    hideSelectedOptions={false}
+    placeholder={label}
+    noOptionsMessage={() => selectMessage(loading ? "loadingData" : "noResults")}
+    loadingMessage={() => selectMessage("loadingData")}
+    options={items}
+    defaultValue={items.filter((item) => defaultValue.split(",").includes(item.value))}
+    name={name}
+  />;
+}
+
+function PaymentSelect({ loading = false }: { loading?: boolean }) {
+  return <ReactSelect
+    className="koue-multi-select"
+    classNamePrefix="koue-select"
+    isMulti
+    isLoading={loading}
+    closeMenuOnSelect={false}
+    hideSelectedOptions={false}
+    placeholder="Mode de paiement"
+    noOptionsMessage={() => selectMessage(loading ? "loadingData" : "noResults")}
+    loadingMessage={() => selectMessage("loadingData")}
+    options={[{ value: "especes", label: "Espèces" }, { value: "mobile_money", label: "Mobile Money" }, { value: "banque", label: "Banque" }, { value: "autre", label: "Autre" }]}
+    defaultValue={[{ value: "especes", label: "Espèces" }]}
+    name="mode_paiement"
+  />;
 }
 
 function pill(value: string) {

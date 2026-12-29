@@ -59,6 +59,7 @@ class ActiviteController extends ApiController
 
     private function valider(Request $request, ?int $id = null): array
     {
+        $this->normaliserSelectsMultiples($request, ['type_activite_id', 'gerant_utilisateur_id', 'statut']);
         return $request->validate([
             'type_activite_id' => ['required', 'exists:types_activites,id'],
             'nom' => ['required', 'string', 'max:255'],
@@ -68,6 +69,7 @@ class ActiviteController extends ApiController
             'montant_versement' => ['nullable', 'numeric', 'min:0'],
             'date_demarrage' => ['nullable', 'date'],
             'statut' => ['required', Rule::in(['actif', 'en_pause', 'cede', 'cloture'])],
+            'select_values' => ['nullable', 'array'],
         ]);
     }
 }

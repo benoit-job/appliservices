@@ -12,13 +12,14 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
+import { MultiSelect } from "react-native-element-dropdown";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
 import { api, clearToken, getToken, login, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
 import { ChartGrid } from "./src/components/ChartPanel";
 import { ThemePicker } from "./src/components/ThemePicker";
-import { AppText as Text, AppTextInput as TextInput, DEFAULT_FONT_ID, FONT_STORAGE_KEY, fonts, GlobalTypography, type FontId } from "./src/components/GlobalTypography";
+import { AppText as Text, AppTextInput as TextInput, DEFAULT_FONT_ID, FONT_STORAGE_KEY, fonts, GlobalTypography, useAppFontFamily, type FontId } from "./src/components/GlobalTypography";
 import { enqueueOperation, flushQueue, getQueue } from "./src/storage/offlineQueue";
 import { ChartFilters, defaultChartFilters, filtersToQuery, Graphique } from "./src/types/charts";
 import { createAppStyles, type AppStyles } from "./createAppStyles";
@@ -65,9 +66,10 @@ const AppThemeContext = createContext<{ styles: AppStyles; colors: ThemeColors }
   styles: defaultAppStyles,
   colors: defaultTheme.colors,
 });
-const AppLocaleContext = createContext<{ lang: Language; t: (key: string) => string }>({
+const AppLocaleContext = createContext<{ lang: Language; t: (key: string) => string; loading: boolean }>({
   lang: "fr",
   t: (key) => getTranslation("fr", key),
+  loading: false,
 });
 
 function useAppTheme() {
@@ -276,7 +278,7 @@ export default function App() {
   const themed = (node: React.ReactNode) => (
     <GlobalTypography fontId={fontId}>
       <AppThemeContext.Provider value={{ styles, colors }}>
-        <AppLocaleContext.Provider value={{ lang, t }}>{node}</AppLocaleContext.Provider>
+        <AppLocaleContext.Provider value={{ lang, t, loading: refreshing }}>{node}</AppLocaleContext.Provider>
       </AppThemeContext.Provider>
     </GlobalTypography>
   );
@@ -488,8 +490,12 @@ export default function App() {
   }
 
   async function submitTransactionRapide(type: "revenu" | "decaissement") {
-    const activite = references.activites.find((item) => String(item.id) === transactionDraft.activite_id) ?? references.activites[0];
-    const categorie = references.categories_transactions.find((item) => String(item.id) === transactionDraft.categorie_id)
+    const selectedActivityIds = transactionDraft.activite_id.split(",").filter(Boolean);
+    const selectedCategoryIds = transactionDraft.categorie_id.split(",").filter(Boolean);
+    const selectedDeadlineIds = transactionDraft.echeance_id.split(",").filter(Boolean);
+    const selectedPaymentMethods = transactionDraft.mode_paiement.split(",").filter(Boolean);
+    const activite = references.activites.find((item) => String(item.id) === selectedActivityIds[0]) ?? references.activites[0];
+    const categorie = references.categories_transactions.find((item) => String(item.id) === selectedCategoryIds[0])
       ?? references.categories_transactions.find((item) => item.nature === type);
     const amount = transactionDraft.montant || montant;
     if (!activite || !categorie || !amount) {
@@ -498,12 +504,12 @@ export default function App() {
     }
 
     const payload = {
-      activite_id: activite.id,
-      categorie_id: categorie.id,
+      activite_id: selectedActivityIds.length ? selectedActivityIds : [String(activite.id)],
+      categorie_id: selectedCategoryIds.length ? selectedCategoryIds : [String(categorie.id)],
       type,
       montant: amount,
-      echeance_id: transactionDraft.echeance_id || undefined,
-      mode_paiement: transactionDraft.mode_paiement,
+      echeance_id: selectedDeadlineIds,
+      mode_paiement: selectedPaymentMethods,
       date_transaction: transactionDraft.date_transaction,
       note: transactionDraft.note || undefined,
     };
@@ -553,13 +559,14 @@ export default function App() {
   }
 
   async function submitMouvementMobile() {
-    if (!mouvementDraft.article_id || !mouvementDraft.quantite || !mouvementDraft.motif) {
+    const selectedArticleIds = mouvementDraft.article_id.split(",").filter(Boolean);
+    if (!selectedArticleIds.length || !mouvementDraft.quantite || !mouvementDraft.motif) {
       Alert.alert("Information manquante", "Selectionnez l'article, la quantite et le motif.");
       return;
     }
 
     const { article_id, ...payload } = mouvementDraft;
-    await api(`inventaire/${article_id}/mouvements`, { method: "POST", body: JSON.stringify(payload) });
+    await api(`inventaire/${selectedArticleIds[0]}/mouvements`, { method: "POST", body: JSON.stringify({ ...payload, article_inventaire_id: selectedArticleIds }) });
     setMouvementDraft({ article_id: "", type_mouvement: "entree", quantite: "", motif: "", date_mouvement: today() });
     await openRoute("inventaire");
   }
@@ -1093,6 +1100,7 @@ export default function App() {
             onApply={() => void appliquerFiltresGraphiques()}
             colors={colors}
             t={t}
+            loading={refreshing}
           />
           <ChartGrid graphiques={vueEnsemble} colors={colors} emptyText={t("noCharts")} />
         </>
@@ -1743,31 +1751,42 @@ function ChoiceGroup({
   onSelect: (value: string) => void;
   optional?: boolean;
 }) {
-  const { styles } = useAppTheme();
-  const { t } = useAppLocale();
+  const { styles, colors } = useAppTheme();
+  const { t, loading } = useAppLocale();
+  const fontFamily = useAppFontFamily();
+  const selectedValues = selected ? selected.split(",").filter(Boolean) : [];
   return (
     <View style={styles.field}>
       <Text style={styles.inputLabel}>{label}</Text>
-      <View style={styles.choiceWrap}>
-        {optional && (
-          <Pressable style={[styles.choiceChip, !selected && styles.choiceChipActive]} onPress={() => onSelect("")}>
-            <Text style={[styles.choiceText, !selected && styles.choiceTextActive]}>{t("none")}</Text>
-          </Pressable>
-        )}
-        {items.map((item) => {
+      <MultiSelect
+        data={items.map((item) => {
           const value = String(item.id);
-          const active = selected === value;
           const translatedName = t(value);
           const displayName = translatedName !== value ? translatedName : item.nom;
-          return (
-            <Pressable key={value} style={[styles.choiceChip, active && styles.choiceChipActive]} onPress={() => onSelect(value)}>
-              <Text style={[styles.choiceText, active && styles.choiceTextActive]} numberOfLines={1}>
-                {item.code ? `${item.code} - ${displayName}` : displayName}
-              </Text>
-            </Pressable>
-          );
+          return { value, label: item.code ? `${item.code} - ${displayName}` : displayName };
         })}
-      </View>
+        labelField="label"
+        valueField="value"
+        value={selectedValues}
+        onChange={(values) => onSelect(values.join(","))}
+        search
+        placeholder={loading ? t("loadingData") : optional ? t("none") : label}
+        searchPlaceholder={t("filter")}
+        style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, borderColor: colors.line, backgroundColor: colors.bg }}
+        containerStyle={{ borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }}
+        selectedStyle={{ borderRadius: 7, borderColor: colors.blue, backgroundColor: colors.surface }}
+        selectedTextStyle={{ color: colors.text, fontSize: 12, fontFamily }}
+        itemTextStyle={{ color: colors.text, fontSize: 13, fontFamily }}
+        itemContainerStyle={{ backgroundColor: colors.surface }}
+        activeColor={`${colors.blue}22`}
+        placeholderStyle={{ color: colors.muted, fontSize: 13, fontFamily }}
+        inputSearchStyle={{ borderRadius: 8, color: colors.text, borderColor: colors.line, fontFamily }}
+        searchPlaceholderTextColor={colors.muted}
+        fontFamily={fontFamily}
+        renderRightIcon={() => loading ? <ActivityIndicator size="small" color={colors.blue} /> : null}
+        accessibilityLabel={label}
+        mode="modal"
+      />
     </View>
   );
 }

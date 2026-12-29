@@ -2,6 +2,7 @@
 
 import type { ActiviteRef, ChartFilters } from "../types/charts";
 import { TYPES_GRAPHIQUES } from "../types/charts";
+import ReactSelect from "react-select";
 
 type Props = {
   filters: ChartFilters;
@@ -9,9 +10,10 @@ type Props = {
   onChange: (next: ChartFilters) => void;
   onApply: () => void;
   t: (key: string) => string;
+  loading?: boolean;
 };
 
-export function ChartFiltersBar({ filters, activites, onChange, onApply, t }: Props) {
+export function ChartFiltersBar({ filters, activites, onChange, onApply, t, loading = false }: Props) {
   function toggleType(id: string) {
     const current = filters.types_graphiques ?? [];
     const next = current.includes(id) ? current.filter((t) => t !== id) : [...current, id];
@@ -58,18 +60,21 @@ export function ChartFiltersBar({ filters, activites, onChange, onApply, t }: Pr
 
         <div className="chart-filter-group">
           <label className="chart-filter-label">{t("activity").toUpperCase()}</label>
-          <select
-            className="chart-filter-select"
-            value={filters.activite_id}
-            onChange={(e) => onChange({ ...filters, activite_id: e.target.value })}
-          >
-            <option value="">{t("allActivities")}</option>
-            {activites.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.nom}
-              </option>
-            ))}
-          </select>
+          <ReactSelect
+            className="chart-filter-multiselect koue-multi-select"
+            classNamePrefix="koue-select"
+            isMulti
+            isLoading={loading}
+            isClearable
+            closeMenuOnSelect={false}
+            hideSelectedOptions={false}
+            placeholder={t("allActivities")}
+            noOptionsMessage={() => loading ? t("loadingData") : t("noResults")}
+            loadingMessage={() => t("loadingData")}
+            options={activites.map((a) => ({ value: String(a.id), label: a.nom }))}
+            value={activites.filter((a) => filters.activite_id.includes(String(a.id))).map((a) => ({ value: String(a.id), label: a.nom }))}
+            onChange={(items) => onChange({ ...filters, activite_id: items.map((item) => item.value) })}
+          />
         </div>
 
         <div className="chart-filter-group">
@@ -79,8 +84,13 @@ export function ChartFiltersBar({ filters, activites, onChange, onApply, t }: Pr
               <button
                 key={txType || "all"}
                 type="button"
-                className={`chip ${filters.type_transaction === txType ? "active" : ""}`}
-                onClick={() => onChange({ ...filters, type_transaction: txType })}
+                className={`chip ${(txType ? filters.type_transaction.length === 0 || filters.type_transaction.includes(txType) : filters.type_transaction.length === 0) ? "active" : ""}`}
+                onClick={() => {
+                  if (!txType) return onChange({ ...filters, type_transaction: [] });
+                  const current = filters.type_transaction;
+                  const next = current.includes(txType) ? current.filter((type) => type !== txType) : [...current, txType];
+                  onChange({ ...filters, type_transaction: next });
+                }}
               >
                 {t(txType === "" ? "all" : txType === "revenu" ? "income" : "expenses")}
               </button>

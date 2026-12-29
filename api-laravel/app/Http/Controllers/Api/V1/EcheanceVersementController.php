@@ -16,7 +16,9 @@ class EcheanceVersementController extends ApiController
 
         return $this->ok([
             'donnees' => EcheanceVersement::with('activite:id,nom,code,montant_versement')
-                ->when($request->filled('activite_id'), fn ($q) => $q->where('activite_id', $request->integer('activite_id')))
+                ->when($request->filled('activite_id'), fn ($q) => $q->where(fn ($activity) => $activity
+                    ->where('activite_id', $request->integer('activite_id'))
+                    ->orWhereJsonContains('select_values->activite_id', (string) $request->integer('activite_id'))))
                 ->when($request->filled('statut'), fn ($q) => $q->where('statut', $request->string('statut')))
                 ->orderByDesc('debut_periode')
                 ->paginate($request->integer('par_page', 50)),

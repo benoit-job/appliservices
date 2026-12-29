@@ -20,11 +20,13 @@ class MouvementInventaire extends Model
         'transaction_id',
         'saisi_par',
         'date_mouvement',
+        'select_values',
     ];
 
     protected $casts = [
         'quantite' => 'decimal:2',
         'date_mouvement' => 'date',
+        'select_values' => 'array',
     ];
 
     public function article(): BelongsTo

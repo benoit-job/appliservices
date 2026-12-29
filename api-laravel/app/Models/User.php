@@ -18,6 +18,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'plateforme_id',
+        'select_values',
         'role_id',
         'est_compte_entreprise',
         'nom',
@@ -56,6 +57,7 @@ class User extends Authenticatable
             'email_verifie_le' => 'datetime',
             'derniere_connexion' => 'datetime',
             'mot_de_passe' => 'hashed',
+            'select_values' => 'array',
         ];
     }
 }

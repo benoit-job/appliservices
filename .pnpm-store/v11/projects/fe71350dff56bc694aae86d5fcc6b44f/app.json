@@ -1,0 +1,19 @@
+﻿{
+  "expo": {
+    "name": "KOUE MANAGER",
+    "slug": "koue-manager",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "kouemanager",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "extra": {
+      "apiUrl": "http://192.168.1.68:8020/api/v1"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
+  }
+}

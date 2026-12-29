@@ -23,8 +23,8 @@ export type ChartFilters = {
   debut: string;
   fin: string;
   granularite: "jour" | "semaine" | "mois";
-  activite_id: string;
-  type_transaction: string;
+  activite_id: string[];
+  type_transaction: string[];
   types_graphiques?: string[];
 };
 
@@ -45,7 +45,7 @@ export function defaultChartFilters(): ChartFilters {
   const now = new Date();
   const debut = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
   const fin = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
-  return { debut, fin, granularite: "jour", activite_id: "", type_transaction: "", types_graphiques: [] };
+  return { debut, fin, granularite: "jour", activite_id: [], type_transaction: [], types_graphiques: [] };
 }
 
 export function filtersToQuery(filters: ChartFilters): string {
@@ -53,8 +53,8 @@ export function filtersToQuery(filters: ChartFilters): string {
   params.set("debut", filters.debut);
   params.set("fin", filters.fin);
   params.set("granularite", filters.granularite);
-  if (filters.activite_id) params.set("activite_id", filters.activite_id);
-  if (filters.type_transaction) params.set("type_transaction", filters.type_transaction);
+  if (filters.activite_id.length) params.set("activite_ids", filters.activite_id.join(","));
+  if (filters.type_transaction.length) params.set("type_transactions", filters.type_transaction.join(","));
   if (filters.types_graphiques?.length) params.set("types", filters.types_graphiques.join(","));
   return params.toString();
 }

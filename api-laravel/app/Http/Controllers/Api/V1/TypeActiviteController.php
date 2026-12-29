@@ -49,6 +49,7 @@ class TypeActiviteController extends ApiController
 
     private function valider(Request $request, ?int $id = null): array
     {
+        $this->normaliserSelectsMultiples($request, ['frequence_versement', 'a_versement_recurrent', 'actif']);
         return $request->validate([
             'plateforme_id' => ['nullable', 'exists:plateformes,id'],
             'nom' => ['required', 'string', 'max:255'],
@@ -59,6 +60,7 @@ class TypeActiviteController extends ApiController
             'icone' => ['nullable', 'string', 'max:80'],
             'couleur' => ['nullable', 'string', 'max:30'],
             'actif' => ['boolean'],
+            'select_values' => ['nullable', 'array'],
         ]);
     }
 }

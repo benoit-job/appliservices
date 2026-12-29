@@ -52,8 +52,8 @@ class GraphiqueController extends ApiController
                 'debut' => $filtres['debut'] ?? now()->startOfMonth()->toDateString(),
                 'fin' => $filtres['fin'] ?? now()->endOfMonth()->toDateString(),
                 'granularite' => $filtres['granularite'] ?? 'jour',
-                'activite_id' => $filtres['activite_id'] ?? null,
-                'type_transaction' => $filtres['type_transaction'] ?? null,
+                'activite_id' => $filtres['activite_ids'] ?? [],
+                'type_transaction' => $filtres['type_transactions'] ?? [],
             ],
             'graphiques' => $graphiques,
         ]);
@@ -68,7 +68,19 @@ class GraphiqueController extends ApiController
             'fin' => ['nullable', 'date', 'after_or_equal:debut'],
             'granularite' => ['nullable', 'in:jour,semaine,mois'],
             'activite_id' => ['nullable', 'integer', 'exists:activites,id'],
+            'activite_ids' => ['nullable', 'string'],
             'type_transaction' => ['nullable', 'in:revenu,decaissement'],
-        ]);
+            'type_transactions' => ['nullable', 'string'],
+        ]) + ['activite_ids' => collect(explode(',', (string) $request->input('activite_ids', $request->input('activite_id', ''))))
+            ->map(fn ($id) => (int) trim($id))
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all(), 'type_transactions' => collect(explode(',', (string) $request->input('type_transactions', $request->input('type_transaction', ''))))
+                ->map(static fn ($type) => trim($type))
+                ->filter(static fn ($type) => in_array($type, ['revenu', 'decaissement'], true))
+                ->unique()
+                ->values()
+                ->all()];
     }
 }

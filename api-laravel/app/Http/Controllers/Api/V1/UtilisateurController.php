@@ -58,6 +58,7 @@ class UtilisateurController extends ApiController
 
     private function valider(Request $request, ?int $id = null): array
     {
+        $this->normaliserSelectsMultiples($request, ['role_id', 'statut']);
         return $request->validate([
             'role_id' => ['nullable', 'exists:roles,id'],
             'nom' => ['required', 'string', 'max:180'],
@@ -66,6 +67,7 @@ class UtilisateurController extends ApiController
             'telephone' => ['nullable', 'string', 'max:40'],
             'avatar_url' => ['nullable', 'string', 'max:255'],
             'statut' => ['required', Rule::in(['actif', 'suspendu', 'desactive'])],
+            'select_values' => ['nullable', 'array'],
         ]);
     }
 }

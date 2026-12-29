@@ -13,9 +13,9 @@ class CategorieTransaction extends Model
 
     protected $table = 'categories_transactions';
 
-    protected $fillable = ['plateforme_id', 'type_activite_id', 'nom', 'nature', 'actif'];
+    protected $fillable = ['plateforme_id', 'type_activite_id', 'nom', 'nature', 'actif', 'select_values'];
 
-    protected $casts = ['actif' => 'boolean'];
+    protected $casts = ['actif' => 'boolean', 'select_values' => 'array'];
 
     public function typeActivite(): BelongsTo
     {

@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, ReactNode, isValidElement, useEffect, useMemo, useRef, useState } from "react";
+import { Children, FormEvent, ReactNode, isValidElement, useEffect, useMemo, useRef, useState } from "react";
 import { type Language, getTranslation } from "../translations";
+import ReactSelect from "react-select";
 import { applyFont, DEFAULT_FONT_ID, fonts, FONT_STORAGE_KEY } from "../fonts";
 
 /* ─────────────────────────── Types ─────────────────────────── */
@@ -852,11 +853,10 @@ export default function AdminPage() {
 
   /* Computed */
   const filteredPlateformes = plateformes.filter((p) => {
-    const matchPl =
-      dashboardFilters.plateforme === "all" ||
-      String(p.id) === dashboardFilters.plateforme;
-    const matchSt =
-      dashboardFilters.statut === "all" || p.statut === dashboardFilters.statut;
+    const selectedPlatforms = selectedValues(dashboardFilters.plateforme);
+    const selectedStatuses = selectedValues(dashboardFilters.statut);
+    const matchPl = selectedPlatforms.includes("all") || selectedPlatforms.length === 0 || selectedPlatforms.includes(String(p.id));
+    const matchSt = selectedStatuses.includes("all") || selectedStatuses.length === 0 || selectedStatuses.includes(p.statut);
     const createdAt = p.created_at ? new Date(p.created_at).getTime() : null;
     const from = dashboardFilters.date_debut
       ? new Date(`${dashboardFilters.date_debut}T00:00:00`).getTime()
@@ -899,14 +899,12 @@ export default function AdminPage() {
   ).sort();
 
   const filteredAudits = audits.filter((entry) => {
-    const matchA =
-      auditFilters.action === "all" || entry.action === auditFilters.action;
-    const matchE =
-      auditFilters.entite === "all" || entry.entite === auditFilters.entite;
-    const matchP =
-      auditFilters.plateforme === "all" ||
-      (typeof entry.details?.plateforme === "string" &&
-        entry.details.plateforme === auditFilters.plateforme);
+    const selectedActions = selectedValues(auditFilters.action);
+    const selectedEntities = selectedValues(auditFilters.entite);
+    const selectedPlatforms = selectedValues(auditFilters.plateforme);
+    const matchA = selectedActions.includes("all") || selectedActions.length === 0 || selectedActions.includes(entry.action);
+    const matchE = selectedEntities.includes("all") || selectedEntities.length === 0 || selectedEntities.includes(entry.entite);
+    const matchP = selectedPlatforms.includes("all") || selectedPlatforms.length === 0 || (typeof entry.details?.plateforme === "string" && selectedPlatforms.includes(entry.details.plateforme));
     const createdAt = entry.created_at
       ? new Date(entry.created_at).getTime()
       : null;
@@ -5363,6 +5361,16 @@ function normalizeTableText(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 }
 
+function adminSelectMessage(key: "loadingData" | "noResults") {
+  const stored = typeof window === "undefined" ? null : window.localStorage.getItem("koue_lang");
+  const language: Language = stored === "en" || stored === "es" ? stored : "fr";
+  return getTranslation(language, key);
+}
+
+function selectedValues(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
 function compareTableText(a: string, b: string, direction: "asc" | "desc") {
   const left = Number(a.replace(/[^\d,.-]/g, "").replace(",", "."));
   const right = Number(b.replace(/[^\d,.-]/g, "").replace(",", "."));
@@ -5406,7 +5414,7 @@ function TTable({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<Record<number, string>>({});
+  const [filters, setFilters] = useState<Record<number, string[]>>({});
   const labels = getAdminDataTableLabels();
 
   /* collect data rows from children */
@@ -5428,7 +5436,7 @@ function TTable({
     const normalizedQuery = normalizeTableText(query);
     return indexedRows.filter((row) => {
       const matchesSearch = !normalizedQuery || normalizeTableText(row.text.join(" ")).includes(normalizedQuery);
-      const matchesFilters = Object.entries(filters).every(([key, value]) => !value || row.text[Number(key)] === value);
+      const matchesFilters = Object.entries(filters).every(([key, values]) => !values.length || values.includes(row.text[Number(key)]));
       return matchesSearch && matchesFilters;
     });
   }, [filters, indexedRows, query]);
@@ -5474,16 +5482,19 @@ function TTable({
         />
         <div className="koue-dt-filters">
           {filterOptions.map((options, index) => options.length > 0 && (
-            <select
+            <ReactSelect
               key={heads[index]}
-              className="koue-dt-filter"
-              value={filters[index] ?? ""}
-              onChange={(event) => setFilters((current) => ({ ...current, [index]: event.target.value }))}
+              className="koue-dt-filter koue-multi-select"
+              classNamePrefix="koue-select"
+              isMulti
+              closeMenuOnSelect={false}
+              hideSelectedOptions={false}
+              placeholder={`${labels.all} · ${heads[index]}`}
+              options={options.map((option) => ({ value: option, label: option }))}
+              value={(filters[index] ?? []).map((option) => ({ value: option, label: option }))}
+              onChange={(selected) => setFilters((current) => ({ ...current, [index]: selected.map((item) => item.value) }))}
               aria-label={`${labels.filter} ${heads[index]}`}
-            >
-              <option value="">{labels.all} · {heads[index]}</option>
-              {options.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
+            />
           ))}
         </div>
       </div>
@@ -5937,32 +5948,32 @@ function SlFld({
       >
         {label}
       </label>
-      <select
-        id={id}
+      <ReactSelect
+        inputId={id}
+        className="koue-multi-select"
+        classNamePrefix="koue-select"
         name={name}
-        defaultValue={dv ?? ""}
+        isMulti
+        isLoading={opts.length === 0}
+        closeMenuOnSelect={false}
+        hideSelectedOptions={false}
         required={required}
-        style={{
-          background: C.surface2,
-          border: `1px solid ${C.border}`,
-          borderRadius: 9,
-          padding: "11px 14px",
-          color: C.text,
-          fontSize: 14,
-          outline: "none",
+        placeholder={emptyOpt ?? label}
+        loadingMessage={() => adminSelectMessage("loadingData")}
+        noOptionsMessage={() => adminSelectMessage(opts.length === 0 ? "loadingData" : "noResults")}
+        options={opts.map(([value, text]) => ({ value, label: text }))}
+        defaultValue={dv ? dv.split(",").map((value) => {
+          const option = opts.find(([candidate]) => candidate === value);
+          return option ? { value: option[0], label: option[1] } : null;
+        }).filter((option): option is { value: string; label: string } => option !== null) : []}
+        styles={{
+          control: (base) => ({ ...base, minHeight: 44, background: C.surface2, borderColor: C.border, borderRadius: 9, color: C.text, boxShadow: "none" }),
+          multiValue: (base) => ({ ...base, backgroundColor: C.surface }),
+          multiValueLabel: (base) => ({ ...base, color: C.text }),
+          menu: (base) => ({ ...base, zIndex: 60, backgroundColor: C.surface2 }),
+          option: (base, state) => ({ ...base, color: C.text, backgroundColor: state.isSelected ? C.primary : state.isFocused ? C.surface : C.surface2 }),
         }}
-      >
-        {emptyOpt && (
-          <option value="" disabled>
-            {emptyOpt}
-          </option>
-        )}
-        {opts.map(([v, l]) => (
-          <option key={v} value={v}>
-            {l}
-          </option>
-        ))}
-      </select>
+      />
     </div>
   );
 }
@@ -6135,6 +6146,11 @@ function Sel({
   onChange: (v: string) => void;
   children: ReactNode;
 }) {
+  const options = Children.toArray(children).flatMap((child) => {
+    if (!isValidElement<{ value: string; children: ReactNode }>(child)) return [];
+    return [{ value: String(child.props.value), label: String(child.props.children) }];
+  });
+  const selectedValues = value ? value.split(",").filter(Boolean) : [];
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <label
@@ -6148,21 +6164,23 @@ function Sel({
       >
         {label}
       </label>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        style={{
-          background: C.surface2,
-          border: `1px solid ${C.border}`,
-          borderRadius: 8,
-          padding: "9px 12px",
-          color: C.text,
-          fontSize: 13,
-          outline: "none",
+      <ReactSelect
+        className="koue-multi-select"
+        classNamePrefix="koue-select"
+        isMulti
+        closeMenuOnSelect={false}
+        hideSelectedOptions={false}
+        options={options}
+        value={options.filter((option) => selectedValues.includes(option.value))}
+        onChange={(selected) => onChange(selected.some((option) => option.value === "all") ? "all" : selected.map((option) => option.value).join(","))}
+        styles={{
+          control: (base) => ({ ...base, minHeight: 40, background: C.surface2, borderColor: C.border, borderRadius: 8, color: C.text, boxShadow: "none" }),
+          multiValue: (base) => ({ ...base, backgroundColor: C.surface }),
+          multiValueLabel: (base) => ({ ...base, color: C.text }),
+          menu: (base) => ({ ...base, zIndex: 60, backgroundColor: C.surface2 }),
+          option: (base, state) => ({ ...base, color: C.text, backgroundColor: state.isSelected ? C.primary : state.isFocused ? C.surface : C.surface2 }),
         }}
-      >
-        {children}
-      </select>
+      />
     </div>
   );
 }

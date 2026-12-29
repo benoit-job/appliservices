@@ -22,6 +22,7 @@ class ArticleInventaire extends Model
         'valeur_unitaire',
         'seuil_alerte',
         'attributs',
+        'select_values',
     ];
 
     protected $casts = [
@@ -29,6 +30,7 @@ class ArticleInventaire extends Model
         'valeur_unitaire' => 'decimal:2',
         'seuil_alerte' => 'decimal:2',
         'attributs' => 'array',
+        'select_values' => 'array',
     ];
 
     public function activite(): BelongsTo

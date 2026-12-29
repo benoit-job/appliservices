@@ -91,7 +91,7 @@ pnpm start
 
 Pour l’émulateur Android, tu peux lancer `pnpm android`. Pour le web via Expo, lance `pnpm web`.
 
-Le mobile lit son URL API depuis `mobile-expo/.env.local`. Elle est actuellement réglée sur `http://192.168.1.66:8020/api/v1`, l’adresse IPv4 actuelle de ce PC. Si ton réseau change, remplace cette adresse par l’IPv4 affichée par `ipconfig`. Le téléphone et le PC doivent être sur le même réseau Wi-Fi. L’API écoute sur `0.0.0.0` pour être joignable depuis le téléphone ; autorise PHP dans le pare-feu Windows si nécessaire.
+Le mobile lit son URL API depuis `mobile-expo/.env.local`. Elle est actuellement réglée sur `http://192.168.1.68:8081/api/v1`, l’adresse IPv4 actuelle de ce PC. Si ton réseau change, remplace cette adresse par l’IPv4 affichée par `ipconfig`. Le téléphone et le PC doivent être sur le même réseau Wi-Fi. L’API écoute sur `0.0.0.0` pour être joignable depuis le téléphone ; autorise PHP dans le pare-feu Windows si nécessaire.
 
 Pour l’émulateur Android, l’adresse habituelle de l’hôte est `10.0.2.2` : mets `EXPO_PUBLIC_API_URL=http://10.0.2.2:8020/api/v1`. Pour tester dans un navigateur sur le même PC, utilise `http://127.0.0.1:8020/api/v1`.
 

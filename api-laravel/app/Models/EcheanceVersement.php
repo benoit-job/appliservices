@@ -19,6 +19,7 @@ class EcheanceVersement extends Model
         'montant_attendu',
         'montant_paye',
         'statut',
+        'select_values',
     ];
 
     protected $casts = [
@@ -26,6 +27,7 @@ class EcheanceVersement extends Model
         'fin_periode' => 'date',
         'montant_attendu' => 'decimal:2',
         'montant_paye' => 'decimal:2',
+        'select_values' => 'array',
     ];
 
     public function activite(): BelongsTo

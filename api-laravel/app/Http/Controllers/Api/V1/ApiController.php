@@ -49,4 +49,49 @@ abstract class ApiController extends Controller
     {
         return $request->user()?->plateforme_id;
     }
+
+    /**
+     * Store every selected value in a JSON map while retaining the first value
+     * in the legacy scalar column used by existing reports and relationships.
+     *
+     * @param list<string> $fields
+     */
+    protected function normaliserSelectsMultiples(Request $request, array $fields): void
+    {
+        $selectValues = (array) $request->input('select_values', []);
+        $hasSelectionUpdate = array_key_exists('select_values', $request->all());
+
+        foreach ($fields as $field) {
+            if (! array_key_exists($field, $request->all())) {
+                continue;
+            }
+
+            $hasSelectionUpdate = true;
+            $raw = $request->input($field);
+            $values = is_array($raw)
+                ? $raw
+                : (is_string($raw) && str_contains($raw, ',') ? explode(',', $raw) : [$raw]);
+            $values = array_values(array_unique(array_filter(array_map(
+                static fn ($value) => is_scalar($value) ? trim((string) $value) : '',
+                $values,
+            ), static fn ($value) => $value !== '')));
+
+            if ($values) {
+                $selectValues[$field] = $values;
+            } else {
+                unset($selectValues[$field]);
+            }
+
+            $firstValue = $values[0] ?? null;
+            if (in_array($field, ['actif', 'lu', 'a_versement_recurrent'], true) && $firstValue !== null) {
+                $firstValue = filter_var($firstValue, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? false;
+            }
+
+            $request->merge([$field => $firstValue]);
+        }
+
+        if ($hasSelectionUpdate) {
+            $request->merge(['select_values' => $selectValues ?: null]);
+        }
+    }
 }

@@ -47,12 +47,14 @@ class CategorieTransactionController extends ApiController
 
     private function valider(Request $request, ?int $id = null): array
     {
+        $this->normaliserSelectsMultiples($request, ['type_activite_id', 'nature', 'actif']);
         return $request->validate([
             'plateforme_id' => ['nullable', 'exists:plateformes,id'],
             'type_activite_id' => ['nullable', 'exists:types_activites,id'],
             'nom' => ['required', 'string', 'max:100'],
             'nature' => ['required', Rule::in(['revenu', 'decaissement'])],
             'actif' => ['boolean'],
+            'select_values' => ['nullable', 'array'],
         ]);
     }
 }

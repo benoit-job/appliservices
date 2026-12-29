@@ -24,12 +24,14 @@ class TypeActivite extends Model
         'icone',
         'couleur',
         'actif',
+        'select_values',
     ];
 
     protected $casts = [
         'a_versement_recurrent' => 'boolean',
         'schema_champs' => 'array',
         'actif' => 'boolean',
+        'select_values' => 'array',
     ];
 
     public function activites(): HasMany
