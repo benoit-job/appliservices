@@ -4,6 +4,7 @@ type TranslationMap = Record<string, string>;
 
 export const translations: Record<Language, TranslationMap> = {
   fr: {
+    permissionDenied: "Accès refusé",
     dashboard: "Tableau de bord",
     overview: "Vue d'ensemble",
     activities: "Activites",
@@ -35,6 +36,7 @@ export const translations: Record<Language, TranslationMap> = {
     deletePermissionConfirm: "Voulez-vous vraiment supprimer cette permission ?",
     delete: "Supprimer",
     userSaved: "Utilisateur enregistré.",
+    userUpdated: "Utilisateur modifié.", userEditTitle: "Modifier l’utilisateur", userNewPassword: "Nouveau mot de passe (facultatif, 8 caractères minimum)", userActions: "Actions", userActive: "Actif", userInactive: "Inactif", userSuspended: "Suspendu", userEnable: "Activer", userDisable: "Désactiver", userConfirmEnable: "Activer le compte de {{name}} ?", userConfirmDisable: "Désactiver le compte de {{name}} ?", userMissingTitle: "Informations manquantes", userEmailInvalidTitle: "Adresse email invalide", userPasswordShortTitle: "Mot de passe trop court", userRequired: "Renseignez le rôle, le nom, l’adresse email et le mot de passe.", userEmailInvalid: "Vérifiez le format de l’adresse email.", userEmailTaken: "Cette adresse email est déjà utilisée.", userPasswordShort: "Le mot de passe doit contenir au moins 8 caractères.", userDeleteTitle: "Supprimer ce compte ?", userDeleteText: "Le compte de {{name}} sera supprimé et ses jetons révoqués.", userDeleted: "Compte supprimé.", userStatusText: "Le compte de {{name}} passera au statut {{status}}.", userDeleteSelf: "Vous ne pouvez pas supprimer le compte actuellement connecté.", userDeletePermission: "Seuls le Propriétaire et le Super-admin peuvent supprimer un utilisateur.", userOnlineOnly: "La gestion des utilisateurs nécessite une connexion au serveur.",
     roleCreated: "Rôle créé.",
     roleUpdated: "Rôle modifié.",
     roleDeleted: "Rôle supprimé.",
@@ -96,6 +98,7 @@ export const translations: Record<Language, TranslationMap> = {
     hidePassword: "Masquer le mot de passe",
     offlineReady: "Les operations hors ligne se synchronisent apres connexion.",
     language: "Langue",
+    refresh: "Actualiser la page",
     offline: "Hors ligne",
     dashboardSubtitle: "Vue consolidee des activites.",
     recentDeadlines: "Echeances recentes",
@@ -264,6 +267,7 @@ export const translations: Record<Language, TranslationMap> = {
     autre: "Autre",
   },
   en: {
+    permissionDenied: "Access denied",
     dashboard: "Dashboard",
     overview: "Overview",
     activities: "Activities",
@@ -295,6 +299,7 @@ export const translations: Record<Language, TranslationMap> = {
     deletePermissionConfirm: "Do you really want to delete this permission?",
     delete: "Delete",
     userSaved: "User saved.",
+    userUpdated: "User updated.", userEditTitle: "Edit user", userNewPassword: "New password (optional, at least 8 characters)", userActions: "Actions", userActive: "Active", userInactive: "Inactive", userSuspended: "Suspended", userEnable: "Enable", userDisable: "Disable", userConfirmEnable: "Enable {{name}}’s account?", userConfirmDisable: "Disable {{name}}’s account?", userMissingTitle: "Missing information", userEmailInvalidTitle: "Invalid email address", userPasswordShortTitle: "Password too short", userRequired: "Enter a role, name, email address, and password.", userEmailInvalid: "Check the email address format.", userEmailTaken: "This email address is already in use.", userPasswordShort: "The password must contain at least 8 characters.", userDeleteTitle: "Delete this account?", userDeleteText: "{{name}}’s account will be deleted and its tokens revoked.", userDeleted: "Account deleted.", userStatusText: "{{name}}’s account will be set to {{status}}.", userDeleteSelf: "You cannot delete the account currently signed in.", userDeletePermission: "Only the Owner and Super Admin can delete users.", userOnlineOnly: "User management requires a connection to the server.",
     roleCreated: "Role created.",
     roleUpdated: "Role updated.",
     roleDeleted: "Role deleted.",
@@ -356,6 +361,7 @@ export const translations: Record<Language, TranslationMap> = {
     hidePassword: "Hide password",
     offlineReady: "Offline operations sync after you sign in.",
     language: "Language",
+    refresh: "Refresh page",
     offline: "Offline",
     dashboardSubtitle: "Consolidated activity view.",
     recentDeadlines: "Recent deadlines",
@@ -524,6 +530,7 @@ export const translations: Record<Language, TranslationMap> = {
     autre: "Other",
   },
   es: {
+    permissionDenied: "Acceso denegado",
     dashboard: "Panel",
     overview: "Vista general",
     activities: "Actividades",
@@ -553,6 +560,7 @@ export const translations: Record<Language, TranslationMap> = {
     deletePermissionConfirm: "¿Realmente desea eliminar este permiso?",
     delete: "Eliminar",
     userSaved: "Usuario guardado.",
+    userUpdated: "Usuario actualizado.", userEditTitle: "Editar usuario", userNewPassword: "Nueva contraseña (opcional, mínimo 8 caracteres)", userActions: "Acciones", userActive: "Activo", userInactive: "Inactivo", userSuspended: "Suspendido", userEnable: "Activar", userDisable: "Desactivar", userConfirmEnable: "¿Activar la cuenta de {{name}}?", userConfirmDisable: "¿Desactivar la cuenta de {{name}}?", userMissingTitle: "Faltan datos", userEmailInvalidTitle: "Correo no válido", userPasswordShortTitle: "Contraseña demasiado corta", userRequired: "Indica el rol, el nombre, el correo y la contraseña.", userEmailInvalid: "Comprueba el formato del correo.", userEmailTaken: "Esta dirección de correo ya está en uso.", userPasswordShort: "La contraseña debe tener al menos 8 caracteres.", userDeleteTitle: "¿Eliminar esta cuenta?", userDeleteText: "Se eliminará la cuenta de {{name}} y se revocarán sus tokens.", userDeleted: "Cuenta eliminada.", userStatusText: "La cuenta de {{name}} pasará a estar {{status}}.", userDeleteSelf: "No puedes eliminar la cuenta que está usando actualmente.", userDeletePermission: "Solo el Propietario y el Superadministrador pueden eliminar usuarios.", userOnlineOnly: "La gestión de usuarios requiere conexión al servidor.",
     roleCreated: "Rol creado.",
     roleUpdated: "Rol modificado.",
     roleDeleted: "Rol eliminado.",
@@ -616,6 +624,7 @@ export const translations: Record<Language, TranslationMap> = {
     hidePassword: "Ocultar contraseña",
     offlineReady: "Las operaciones sin conexión se sincronizan después de iniciar sesión.",
     language: "Idioma",
+    refresh: "Actualizar la página",
     offline: "Sin conexion",
     dashboardSubtitle: "Vista consolidada de actividades.",
     recentDeadlines: "Plazos recientes",

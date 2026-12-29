@@ -56,7 +56,8 @@ export async function api<T>(path: string, options: RequestInit & { skipAuth?: b
   }
 
   if (!response.ok || json.statut === "erreur") {
-    throw new Error(json.message ?? `Erreur API (${response.status || "inconnue"})`);
+    const firstValidationError = Object.values(json.errors ?? json.erreurs ?? {}).flat()[0];
+    throw new Error(firstValidationError ?? json.message ?? `Erreur API (${response.status || "inconnue"})`);
   }
   return json as T & { statut: "ok" };
 }

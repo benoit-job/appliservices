@@ -506,6 +506,16 @@ button {
   background: var(--blue);
 }
 
+.user-save-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; }
+.user-save-button:disabled { opacity: .72; cursor: wait; }
+.user-save-spinner { width: 16px; height: 16px; flex: 0 0 16px; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; border-radius: 50%; animation: loginButtonSpin .72s linear infinite; }
+body .swal2-popup { background: var(--surface); color: var(--text); font-family: var(--app-font); }
+body .swal2-popup.user-confirm-swal { width: min(360px, calc(100vw - 28px)) !important; padding: 14px !important; border-radius: 12px; }
+body .user-confirm-swal .swal2-title { margin: 6px 0; font-size: 18px; }
+body .user-confirm-swal .swal2-html-container { margin: 6px 0 12px; font-size: 13px; line-height: 1.4; }
+body .user-confirm-swal .swal2-icon { width: 42px; height: 42px; margin: 4px auto 8px; }
+body .user-confirm-swal .swal2-actions { margin-top: 10px; gap: 8px; }
+
 .btn.gold {
   color: #1c2431;
   background: var(--gold);
@@ -526,11 +536,13 @@ button {
   position: sticky;
   top: 0;
   height: 100vh;
-  display: grid;
-  grid-template-rows: 86px 1fr auto;
+  height: 100dvh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: white;
   border-right: 1px solid var(--line);
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
 }
 
@@ -539,6 +551,8 @@ button {
 }
 
 .brand {
+  flex: 0 0 86px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -559,6 +573,11 @@ button {
 
 .sidebar nav {
   display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   align-content: start;
   gap: 6px;
   padding: 18px 14px;
@@ -603,7 +622,7 @@ button {
 
 .sidebar nav button {
   display: grid;
-  grid-template-columns: 32px 1fr;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -621,6 +640,25 @@ button {
   font-size: 16px;
 }
 
+.sidebar nav button .nav-label {
+  font-size: inherit;
+}
+
+.sidebar nav button .nav-chevron {
+  width: 8px;
+  height: 8px;
+  margin: 0 3px 4px 10px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 180ms ease, margin 180ms ease;
+}
+
+.sidebar nav button .nav-chevron.is-open {
+  margin-bottom: -4px;
+  transform: rotate(225deg);
+}
+
 .app-shell.sidebar-collapsed .brand {
   justify-content: center;
   padding-inline: 12px;
@@ -635,6 +673,10 @@ button {
   grid-template-columns: 1fr;
   justify-items: center;
   font-size: 0;
+}
+
+.app-shell.sidebar-collapsed .sidebar nav button .nav-chevron {
+  display: none;
 }
 
 .sidebar nav button.active,
@@ -713,6 +755,39 @@ button {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
+}
+
+.icon-button.refresh-button {
+  color: #087f5b;
+  background: #e6fcf5;
+}
+
+.icon-button.refresh-button:hover:not(:disabled) {
+  color: white;
+  background: #087f5b;
+}
+
+.refresh-button:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.refresh-icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.refresh-button.is-refreshing .refresh-icon {
+  animation: refresh-spin 900ms linear infinite;
+}
+
+@keyframes refresh-spin {
+  to { transform: rotate(360deg); }
 }
 
 .badge-dot {
@@ -1103,6 +1178,10 @@ tr:last-child td {
   background: #fee2e2;
 }
 
+.pill.user-status.user-active { color: #14532d; background: #bbf7d0; }
+.pill.user-status.user-suspended { color: #78350f; background: #fde68a; }
+.pill.user-status.user-inactive { color: #7f1d1d; background: #fecaca; }
+
 .permission-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -1183,9 +1262,16 @@ tr:last-child td {
   background: #fee2e2;
 }
 
+.table-icon-button.success { color: var(--green); background: color-mix(in srgb, var(--green) 9%, var(--surface)); }
+.table-icon-button.success:hover { border-color: color-mix(in srgb, var(--green) 40%, var(--line)); background: color-mix(in srgb, var(--green) 16%, var(--surface)); }
+.table-icon-button.warning { color: #b77900; background: color-mix(in srgb, var(--gold) 12%, var(--surface)); }
+.table-icon-button.warning:hover { border-color: color-mix(in srgb, var(--gold) 48%, var(--line)); background: color-mix(in srgb, var(--gold) 20%, var(--surface)); }
+.user-icon-actions { gap: 5px; white-space: nowrap; }
+.user-icon-actions .table-icon-button { width: 32px; height: 32px; border-radius: 8px; }
+
 .confirm-toast {
   position: fixed;
-  left: 22px;
+  right: 22px;
   bottom: 22px;
   z-index: 3000;
   max-width: min(360px, calc(100vw - 44px));
@@ -1322,7 +1408,7 @@ tr:last-child td {
   }
 
   .app-shell.mobile-menu-open .sidebar nav button {
-    grid-template-columns: 32px 1fr;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
     justify-items: start;
     font-size: 14px;
   }
@@ -1334,6 +1420,7 @@ tr:last-child td {
   .app-shell.mobile-menu-open .sidebar small {
     display: block;
     font-size: 12px;
+    flex: 0 0 auto;
   }
 
   .app-shell.mobile-menu-open .sidebar-backdrop {

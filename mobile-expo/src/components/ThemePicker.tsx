@@ -19,6 +19,8 @@ type Props = {
   onSelect: (id: ThemeId) => void;
   onSelectFont: (id: FontId) => void;
   onLanguageChange: (language: Language) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 };
 
 const languageOptions: { id: Language; name: string }[] = [
@@ -27,7 +29,7 @@ const languageOptions: { id: Language; name: string }[] = [
   { id: "es", name: "Español" },
 ];
 
-export function ThemePicker({ loginMode = false, open, activeId, colors, fontId, lang, t, onToggle, onClose, onSelect, onSelectFont, onLanguageChange }: Props) {
+export function ThemePicker({ loginMode = false, open, activeId, colors, fontId, lang, t, onToggle, onClose, onSelect, onSelectFont, onLanguageChange, onRefresh, refreshing = false }: Props) {
   const slide = useRef(new Animated.Value(320)).current;
   const [languageOpen, setLanguageOpen] = useState(false);
 
@@ -65,6 +67,20 @@ export function ThemePicker({ loginMode = false, open, activeId, colors, fontId,
           <Path d="M3 12h18M12 3c2.5 2.5 3.6 5.5 3.6 9s-1.1 6.5-3.6 9c-2.5-2.5-3.6-5.5-3.6-9S9.5 5.5 12 3Z" fill="none" stroke={colors.onPrimary} strokeWidth={1.7} strokeLinecap="round" />
         </Svg>
       </Pressable>
+      {onRefresh && (
+        <Pressable
+          style={[styles.refreshToggle, refreshing && styles.refreshingToggle]}
+          onPress={onRefresh}
+          disabled={refreshing}
+          accessibilityLabel={t("refresh")}
+          accessibilityRole="button"
+        >
+          <Svg width={22} height={22} viewBox="0 0 24 24" accessibilityLabel={t("refresh")}>
+            <Path d="M20 7v5h-5M4 17v-5h5" fill="none" stroke="#fff" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+            <Path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" fill="none" stroke="#fff" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+          </Svg>
+        </Pressable>
+      )}
       {languageOpen && (
         <View style={[styles.languageMenu, loginMode && styles.loginLanguageMenu]} accessibilityRole="menu" accessibilityLabel={t("language")}>
           {languageOptions.map((option) => (
@@ -183,6 +199,22 @@ function createStyles(c: ThemeColors) {
       zIndex: 2003,
       elevation: 9,
     },
+    refreshToggle: {
+      position: "absolute",
+      right: 0,
+      top: "50%",
+      marginTop: -112,
+      width: 44,
+      height: 38,
+      borderTopLeftRadius: 11,
+      borderBottomLeftRadius: 11,
+      backgroundColor: "#159570",
+      alignItems: "center",
+      justifyContent: "center",
+      zIndex: 2003,
+      elevation: 9,
+    },
+    refreshingToggle: { opacity: 0.65 },
     loginLanguageToggle: { top: "50%", right: 10, marginTop: -44, width: 42, height: 40, borderRadius: 11, backgroundColor: "rgba(5,24,52,0.68)", borderWidth: 1, borderColor: "rgba(255,255,255,0.24)", elevation: 5 },
     languageMenu: {
       position: "absolute",

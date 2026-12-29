@@ -44,7 +44,7 @@ class RoleController extends ApiController
     public function update(Request $request, Role $role): JsonResponse
     {
         if (in_array($role->slug, ['proprietaire', 'super-admin-plateformes'])) {
-            return $this->error('Ce rôle système ne peut pas être modifié.', 403);
+            return $this->erreur('Ce rôle système ne peut pas être modifié.', 403);
         }
 
         $donnees = $request->validate([
@@ -72,11 +72,11 @@ class RoleController extends ApiController
     public function destroy(Request $request, Role $role): JsonResponse
     {
         if (in_array($role->slug, ['proprietaire', 'gestionnaire', 'gerant', 'auditeur', 'super-admin-plateformes'])) {
-            return $this->error('Ce rôle système ne peut pas être supprimé.', 403);
+            return $this->erreur('Ce rôle système ne peut pas être supprimé.', 403);
         }
 
         if ($role->utilisateurs()->count() > 0) {
-            return $this->error('Ce rôle est assigné à des utilisateurs et ne peut pas être supprimé.', 403);
+            return $this->erreur('Ce rôle est assigné à des utilisateurs et ne peut pas être supprimé.', 403);
         }
 
         $role->delete();

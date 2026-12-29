@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -33,6 +34,16 @@ class Activite extends Model
         'date_demarrage' => 'date',
         'select_values' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope('gerant-assigne', function (Builder $query) {
+            $user = auth()->user();
+            if ($user && $user->role?->slug === 'gerant') {
+                $query->where('gerant_utilisateur_id', $user->id);
+            }
+        });
+    }
 
     public function typeActivite(): BelongsTo
     {

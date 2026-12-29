@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Models\EcheanceVersement;
+use App\Models\Activite;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -99,7 +100,7 @@ class TransactionController extends ApiController
     private function validerDonnees(Request $request): array
     {
         $this->normaliserSelectsMultiples($request, ['activite_id', 'categorie_id', 'type', 'echeance_id', 'mode_paiement']);
-        return $request->validate([
+        $donnees = $request->validate([
             'activite_id' => ['required', 'exists:activites,id'],
             'categorie_id' => ['nullable', 'exists:categories_transactions,id'],
             'type' => ['required', Rule::in(['revenu', 'decaissement'])],
@@ -111,6 +112,24 @@ class TransactionController extends ApiController
             'note' => ['nullable', 'string'],
             'select_values' => ['nullable', 'array'],
         ]);
+
+        $user = $request->user();
+        if ($user?->role?->slug === 'gerant') {
+            $activityIds = collect($donnees['select_values']['activite_id'] ?? [$donnees['activite_id'] ?? null])
+                ->filter()->map(fn ($id) => (int) $id)->unique();
+            $allowedCount = Activite::where('gerant_utilisateur_id', $user->id)->whereIn('id', $activityIds)->count();
+            if ($activityIds->isEmpty() || $allowedCount !== $activityIds->count()) {
+                abort(403, 'Cette activité ne vous est pas attribuée.');
+            }
+
+            $deadlineIds = collect($donnees['select_values']['echeance_id'] ?? [$donnees['echeance_id'] ?? null])
+                ->filter()->map(fn ($id) => (int) $id)->unique();
+            if ($deadlineIds->isNotEmpty() && EcheanceVersement::whereIn('id', $deadlineIds)->count() !== $deadlineIds->count()) {
+                abort(403, 'Cette échéance ne vous est pas accessible.');
+            }
+        }
+
+        return $donnees;
     }
 
     private function recalculerEcheance(int $echeanceId): void

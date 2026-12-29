@@ -27,7 +27,7 @@ import { DEFAULT_THEME_ID, THEME_STORAGE_KEY, getTheme, type ThemeColors, type T
 
 type Permission = { id: number; nom: string; slug: string; roles?: Role[] };
 type Role = { id: number; nom: string; slug?: string; description?: string; permissions?: Permission[] };
-type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; role?: { nom: string }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
+type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; role?: { nom: string; slug?: string; permissions?: Permission[] }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
 type Reference = { id: number; nom: string; code?: string; nature?: string };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug?: string; frequence_versement: string; a_versement_recurrent: boolean; actif: boolean; activites_count?: number };
@@ -85,11 +85,6 @@ const statusOptions = [
   { id: "cede", nom: "Cede" },
   { id: "cloture", nom: "Cloture" },
 ];
-const userStatusOptions = [
-  { id: "actif", nom: "Actif" },
-  { id: "suspendu", nom: "Suspendu" },
-  { id: "desactive", nom: "Desactive" },
-];
 const articleTypeOptions = [
   { id: "bien_durable", nom: "Bien durable" },
   { id: "stock_consommable", nom: "Stock" },
@@ -145,6 +140,20 @@ export default function App() {
   const [notifPopupOpen, setNotifPopupOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const t = (key: Parameters<typeof getTranslation>[1]) => getTranslation(lang, key);
+  const can = (slug: string) => Boolean(user?.role?.permissions?.some((permission) => permission.slug === slug));
+  const canDeleteUsers = ["proprietaire", "super-admin-plateformes"].includes(user?.role?.slug ?? "");
+  const canAny = (...slugs: string[]) => slugs.some(can);
+  const routePermissions: Partial<Record<RouteKey, string[]>> = {
+    "tableau-bord": ["voir-tableau-de-bord"], "vue-ensemble": ["voir-graphiques"],
+    activites: ["voir-activites", "gerer-les-activites"], versements: ["voir-echeances", "gerer-les-echeances", "saisir-des-transactions"],
+    depenses: ["voir-transactions", "saisir-des-transactions", "valider-des-transactions", "gerer-les-transactions"],
+    inventaire: ["voir-inventaire", "gerer-l-inventaire"], rapports: ["voir-rapports"],
+    "types-activites": ["voir-types-activites", "gerer-les-types-d-activites"], utilisateurs: ["voir-utilisateurs", "gerer-les-utilisateurs", "gerer-les-roles-et-permissions"],
+    roles: ["gerer-les-roles-et-permissions"], permissions: ["gerer-les-roles-et-permissions"], notifications: ["voir-notifications"],
+    audit: ["voir-audit"], parametres: ["voir-parametres", "gerer-les-parametres"], "info-plateforme": ["voir-plateformes", "gerer-les-plateformes"],
+    infos: ["voir-plateformes", "gerer-les-plateformes"],
+  };
+  const canOpenRoute = (key: RouteKey) => !routePermissions[key] || canAny(...routePermissions[key]!);
   const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME_ID);
   const [fontId, setFontId] = useState<FontId>(DEFAULT_FONT_ID);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
@@ -212,6 +221,7 @@ export default function App() {
   const [email, setEmail] = useState("admin@kouemanager.local");
   const [password, setPassword] = useState("Admin@1234");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [userSaving, setUserSaving] = useState(false);
   const [montant, setMontant] = useState("");
   const [activiteDraft, setActiviteDraft] = useState({
     type_activite_id: "",
@@ -272,6 +282,7 @@ export default function App() {
   const [showRoleForm, setShowRoleForm] = useState(false);
   const [showPermissionForm, setShowPermissionForm] = useState(false);
   const [showUserForm, setShowUserForm] = useState(false);
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [searchRole, setSearchRole] = useState("");
   const [searchPermission, setSearchPermission] = useState("");
   const [searchUser, setSearchUser] = useState("");
@@ -379,7 +390,7 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 1500));
 
       const [home, refs] = await Promise.all([
-        api<Dashboard>("tableau-bord"),
+        can("voir-tableau-de-bord") ? api<Dashboard>("tableau-bord") : Promise.resolve({}),
         api<{
           activites: Reference[];
           categories_transactions: Reference[];
@@ -408,11 +419,9 @@ export default function App() {
       nom: profileForm.nom,
       email: profileForm.email,
       telephone: profileForm.telephone,
-      statut: profileForm.statut || "actif",
-      role_id: user.role_id ?? undefined,
     };
 
-    await api(`utilisateurs/${user.id}`, {
+    await api("moi", {
       method: "PUT",
       body: JSON.stringify(payload),
     });
@@ -448,6 +457,7 @@ export default function App() {
   }
 
   async function openRoute(nextRoute: RouteKey) {
+    if (!canOpenRoute(nextRoute)) { showToast(t("permissionDenied")); return; }
     setRoute(nextRoute);
     setMenuOpen(false);
     setUsersMenuOpen(false);
@@ -603,16 +613,121 @@ export default function App() {
   }
 
   async function submitUtilisateurMobile() {
-    if (!userDraft.role_id || !userDraft.nom || !userDraft.email || !userDraft.mot_de_passe) {
-      Alert.alert("Information manquante", "Renseignez le role, le nom, l'email et le mot de passe.");
+    if (userSaving) return;
+    if (offlineMode) {
+      Alert.alert(t("offline"), t("userOnlineOnly"));
+      return;
+    }
+    if (!userDraft.role_id || !userDraft.nom.trim() || !userDraft.email.trim() || (!editingUserId && !userDraft.mot_de_passe)) {
+      Alert.alert(t("userMissingTitle"), t("userRequired"));
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userDraft.email.trim())) {
+      Alert.alert(t("userEmailInvalidTitle"), t("userEmailInvalid"));
+      return;
+    }
+    if (userDraft.mot_de_passe && userDraft.mot_de_passe.length < 8) {
+      Alert.alert(t("userPasswordShortTitle"), t("userPasswordShort"));
       return;
     }
 
-    await api("utilisateurs", { method: "POST", body: JSON.stringify(userDraft) });
-    setUserDraft({ role_id: "", nom: "", email: "", mot_de_passe: "", telephone: "", statut: "actif" });
-    await loadData();
-    await openRoute("utilisateurs");
-    showToast(t("userSaved"));
+    setUserSaving(true);
+    try {
+      const payload = { ...userDraft, role_id: Number(userDraft.role_id), nom: userDraft.nom.trim(), email: userDraft.email.trim(), mot_de_passe: userDraft.mot_de_passe || null, select_values: utilisateurs.find((item) => item.id === editingUserId)?.select_values ?? undefined };
+      await api(editingUserId ? `utilisateurs/${editingUserId}` : "utilisateurs", {
+        method: editingUserId ? "PUT" : "POST",
+        body: JSON.stringify(payload),
+      });
+      setUserDraft({ role_id: "", nom: "", email: "", mot_de_passe: "", telephone: "", statut: "actif" });
+      setEditingUserId(null);
+      await loadData();
+      await openRoute("utilisateurs");
+      setShowUserForm(false);
+      showToast(editingUserId ? t("userUpdated") : t("userSaved"));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Impossible d’enregistrer l’utilisateur.";
+      Alert.alert("Enregistrement impossible", formatUserSaveError(message, t));
+    } finally {
+      setUserSaving(false);
+    }
+  }
+
+  function modifierUtilisateurMobile(utilisateur: User) {
+    setEditingUserId(utilisateur.id);
+    setUserDraft({
+      role_id: utilisateur.role_id ? String(utilisateur.role_id) : "",
+      nom: utilisateur.nom,
+      email: utilisateur.email,
+      mot_de_passe: "",
+      telephone: utilisateur.telephone ?? "",
+      statut: utilisateur.statut ?? "actif",
+    });
+    setShowUserForm(true);
+  }
+
+  async function changerStatutUtilisateurMobile(utilisateur: User, statut: "actif" | "desactive") {
+    if (offlineMode) {
+      Alert.alert(t("offline"), t("userOnlineOnly"));
+      return;
+    }
+    try {
+      await api(`utilisateurs/${utilisateur.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          role_id: utilisateur.role_id ?? null,
+          nom: utilisateur.nom,
+          email: utilisateur.email,
+          mot_de_passe: null,
+          telephone: utilisateur.telephone ?? "",
+          statut,
+          select_values: utilisateur.select_values ?? undefined,
+        }),
+      });
+      await loadData();
+      await openRoute("utilisateurs");
+      showToast(`Compte ${statut === "actif" ? "activé" : "désactivé"}.`);
+    } catch (error) {
+      Alert.alert("Changement impossible", error instanceof Error ? formatUserSaveError(error.message, t) : "Erreur API");
+    }
+  }
+
+  function demanderChangementStatutUtilisateur(utilisateur: User) {
+    const nextStatus = utilisateur.statut === "actif" ? "desactive" : "actif";
+    const action = nextStatus === "actif" ? t("userEnable") : t("userDisable");
+    Alert.alert((nextStatus === "actif" ? t("userConfirmEnable") : t("userConfirmDisable")).replace("{{name}}", utilisateur.nom), t("userStatusText").replace("{{name}}", utilisateur.nom).replace("{{status}}", nextStatus === "actif" ? t("userActive") : t("userInactive")), [
+      { text: t("cancel"), style: "cancel" },
+      { text: action, style: nextStatus === "actif" ? "default" : "destructive", onPress: () => { void changerStatutUtilisateurMobile(utilisateur, nextStatus); } },
+    ]);
+  }
+
+  async function supprimerUtilisateurMobile(utilisateur: User) {
+    if (offlineMode) {
+      Alert.alert(t("offline"), t("userOnlineOnly"));
+      return;
+    }
+    if (utilisateur.id === user?.id) {
+      Alert.alert("Action impossible", t("userDeleteSelf"));
+      return;
+    }
+    try {
+      await api(`utilisateurs/${utilisateur.id}`, { method: "DELETE" });
+      await loadData();
+      await openRoute("utilisateurs");
+      showToast(t("userDeleted"));
+    } catch (error) {
+      Alert.alert("Suppression impossible", error instanceof Error ? formatUserSaveError(error.message, t) : "Erreur API");
+    }
+  }
+
+  function demanderSuppressionUtilisateur(utilisateur: User) {
+    if (utilisateur.id === user?.id) {
+      Alert.alert("Action impossible", t("userDeleteSelf"));
+      return;
+    }
+    Alert.alert(t("userDeleteTitle"), t("userDeleteText").replace("{{name}}", utilisateur.nom), [
+      { text: t("cancel"), style: "cancel" },
+      { text: t("delete"), style: "destructive", onPress: () => { void supprimerUtilisateurMobile(utilisateur); } },
+    ]);
   }
 
   async function submitRoleMobile() {
@@ -956,9 +1071,11 @@ export default function App() {
           <View style={[StyleSheet.absoluteFill, { zIndex: 999 }]}>
             <Pressable style={styles.menuOverlay} onPress={() => setMenuOpen(false)} />
             <View style={styles.menuWrap}>
-              {routes.map(([key, label]) => {
+              <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuList} keyboardShouldPersistTaps="handled">
+              {routes.filter(([key]) => canOpenRoute(key)).map(([key, label]) => {
                 const isUsersRoot = key === "utilisateurs";
                 const usersActive = route === "utilisateurs" || route === "roles" || route === "permissions";
+                const infoOpen = key === "infos" && (route === "infos" || route === "info-plateforme" || route === "info-compte");
                 return (
                 <View key={key}>
                   <Pressable style={[styles.menuItem, (route === key || (isUsersRoot && usersActive) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuItemActive]} onPress={() => {
@@ -973,6 +1090,7 @@ export default function App() {
                     void openRoute(key);
                   }}>
                     <Text style={[styles.menuText, (route === key || (isUsersRoot && usersActive) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuTextActive]}>{t(label)}</Text>
+                    {(isUsersRoot || key === "infos") && <Text style={[styles.menuChevron, (isUsersRoot ? (usersMenuOpen || usersActive) : infoOpen) && styles.menuChevronOpen]}>⌄</Text>}
                   </Pressable>
                   {isUsersRoot && (usersMenuOpen || usersActive) && (
                     <View style={styles.submenuWrap}>
@@ -996,7 +1114,7 @@ export default function App() {
                       </Pressable>
                     </View>
                   )}
-                  {key === "infos" && (route === "infos" || route === "info-plateforme" || route === "info-compte") && (
+                  {key === "infos" && infoOpen && (
                     <View style={{ position: "absolute", top: 40, left: 10, width: 200, backgroundColor: colors.surface, borderRadius: 8, padding: 8, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 10, elevation: 10, zIndex: 1000, borderWidth: 1, borderColor: colors.line }}>
                       <Pressable
                         style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}
@@ -1014,6 +1132,11 @@ export default function App() {
                   )}
                 </View>
               )})}
+              </ScrollView>
+              <View style={styles.menuFooter}>
+                <Text style={styles.menuFooterTitle}>KOUECONSOLIDATED</Text>
+                <Text style={styles.menuFooterSubtitle}>{t("loginKicker")}</Text>
+              </View>
             </View>
           </View>
         )}
@@ -1033,6 +1156,8 @@ export default function App() {
           onSelect={changeTheme}
           onSelectFont={changeFont}
           onLanguageChange={changeLanguage}
+          onRefresh={() => { setThemePickerOpen(false); void openRoute(route); }}
+          refreshing={refreshing}
         />
         {toast && (
           <View style={styles.toast} pointerEvents="none">
@@ -1058,6 +1183,9 @@ export default function App() {
   );
 
   function renderRoute() {
+    if (user && !canOpenRoute(route)) {
+      return <View style={[styles.card, { padding: 20 }]}><Text style={{ color: colors.text, fontWeight: "700" }}>{t("permissionDenied")}</Text></View>;
+    }
     if (route === "tableau-bord") {
       const resume = dashboard.resume;
       return (
@@ -1276,23 +1404,29 @@ export default function App() {
             />
             <Pressable 
               style={[styles.primary, { minHeight: 40, paddingHorizontal: 16 }]} 
-              onPress={() => { setShowUserForm(true); setUserDraft({ role_id: "", nom: "", email: "", mot_de_passe: "", telephone: "", statut: "actif" }); }}
+              onPress={() => { setEditingUserId(null); setShowUserForm(true); setUserDraft({ role_id: "", nom: "", email: "", mot_de_passe: "", telephone: "", statut: "actif" }); }}
             >
               <Text style={styles.primaryText}>+ {t("add")}</Text>
             </Pressable>
           </View>
 
           {showUserForm && (
-            <FormCard title={t("newUser")}>
+            <FormCard title={editingUserId ? t("userEditTitle") : t("newUser")}>
               <ChoiceGroup label={t("role")} items={references.roles} selected={userDraft.role_id} onSelect={(value) => setUserDraft((draft) => ({ ...draft, role_id: value }))} />
               <Field label={t("name")} value={userDraft.nom} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, nom: value }))} />
               <Field label={t("email")} value={userDraft.email} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, email: value }))} autoCapitalize="none" keyboardType="email-address" />
-              <Field label={t("password")} value={userDraft.mot_de_passe} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, mot_de_passe: value }))} secureTextEntry showPassword={showUserPassword} onTogglePassword={() => setShowUserPassword(!showUserPassword)} />
+              <Field label={editingUserId ? t("userNewPassword") : `${t("password")} (8 caractères minimum)`} value={userDraft.mot_de_passe} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, mot_de_passe: value }))} secureTextEntry showPassword={showUserPassword} onTogglePassword={() => setShowUserPassword(!showUserPassword)} />
               <Field label={t("phone")} value={userDraft.telephone} onChangeText={(value) => setUserDraft((draft) => ({ ...draft, telephone: value }))} keyboardType="phone-pad" />
-              <ChoiceGroup label={t("status")} items={userStatusOptions} selected={userDraft.statut} onSelect={(value) => setUserDraft((draft) => ({ ...draft, statut: value }))} />
+              <ChoiceGroup label={t("status")} items={[
+                { id: "actif", nom: t("userActive") },
+                { id: "suspendu", nom: t("userSuspended") },
+                { id: "desactive", nom: t("userInactive") },
+              ]} selected={userDraft.statut} onSelect={(value) => setUserDraft((draft) => ({ ...draft, statut: value }))} />
               <View style={{ flexDirection: "row", gap: 12, marginTop: 10 }}>
-                <Pressable style={[styles.primary, { flex: 1 }]} onPress={() => { void submitUtilisateurMobile(); setShowUserForm(false); }}><Text style={styles.primaryText}>{t("save")}</Text></Pressable>
-                <Pressable style={[styles.secondary, { flex: 1 }]} onPress={() => setShowUserForm(false)}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
+                <Pressable style={[styles.primary, { flex: 1, opacity: userSaving ? 0.75 : 1 }]} disabled={userSaving} onPress={() => { void submitUtilisateurMobile(); }} accessibilityRole="button" accessibilityState={{ disabled: userSaving, busy: userSaving }}>
+                  {userSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{t("save")}</Text>}
+                </Pressable>
+                <Pressable style={[styles.secondary, { flex: 1, opacity: userSaving ? 0.6 : 1 }]} disabled={userSaving} onPress={() => { setShowUserForm(false); setEditingUserId(null); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
               </View>
             </FormCard>
           )}
@@ -1301,12 +1435,18 @@ export default function App() {
             loading={refreshing}
             title={t("accounts")}
             empty={t("noUsers")}
-            heads={[t("name"), t("email"), t("phone"), t("role")]}
+            heads={[t("name"), t("email"), t("phone"), t("role"), "Statut", t("userActions")]}
             rows={filteredUsers.map((item) => [
               item.nom,
               item.email,
               item.telephone ?? "-",
-              <Pill key="pill" value={item.role?.nom ?? t("roleFallback")} />
+              <Pill key="pill" value={item.role?.nom ?? t("roleFallback")} />,
+              <UserStatusPill key="status" status={item.statut ?? "actif"} labels={{ active: t("userActive"), inactive: t("userInactive"), suspended: t("userSuspended") }} />,
+              <View key={`actions-${item.id}`} style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 112 }}>
+                <UserActionIcon icon="edit" color={colors.blue} label={`${t("edit")} ${item.nom}`} onPress={() => modifierUtilisateurMobile(item)} />
+                <UserActionIcon icon={item.statut === "actif" ? "deactivate" : "activate"} color={item.statut === "actif" ? colors.gold : colors.green} label={`${item.statut === "actif" ? t("userDisable") : t("userEnable")} ${item.nom}`} onPress={() => demanderChangementStatutUtilisateur(item)} />
+                {canDeleteUsers && <UserActionIcon icon="delete" color={colors.red} label={`${t("delete")} ${item.nom}`} onPress={() => demanderSuppressionUtilisateur(item)} />}
+              </View>,
             ])}
           />
         </>
@@ -1921,7 +2061,7 @@ function DataTable({
   rows,
   loading = false,
   empty = "Aucune donnée",
-  pageSize = 15,
+  pageSize = 10,
 }: {
   title?: string;
   heads: string[];
@@ -2146,6 +2286,35 @@ function Pill({ value }: { value: string | number }) {
   return <Text style={[styles.pill, { alignSelf: "flex-start" }]} numberOfLines={1}>{value}</Text>;
 }
 
+function UserStatusPill({ status, labels }: { status: string; labels: { active: string; inactive: string; suspended: string } }) {
+  const { colors, styles } = useAppTheme();
+  const inactive = status === "desactive";
+  const suspended = status === "suspendu";
+  const label = inactive ? labels.inactive : suspended ? labels.suspended : labels.active;
+  const backgroundColor = inactive ? `${colors.red}20` : suspended ? `${colors.gold}35` : `${colors.green}24`;
+  const color = inactive ? colors.red : suspended ? colors.text : colors.green;
+  return <Text style={[styles.pill, { alignSelf: "flex-start", backgroundColor, color }]} numberOfLines={1}>{label}</Text>;
+}
+
+function UserActionIcon({ icon, color, label, onPress }: { icon: "edit" | "activate" | "deactivate" | "delete"; color: string; label: string; onPress: () => void }) {
+  const backgroundColor = `${color}16`;
+  return (
+    <Pressable
+      style={{ width: 34, height: 32, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: `${color}44`, borderRadius: 7, backgroundColor }}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={label}
+    >
+      <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" accessibilityLabel={label}>
+        {icon === "edit" ? <Path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          : icon === "delete" ? <Path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 5v5m4-5v5" />
+            : <><Rect x="2.5" y="5.5" width="19" height="13" rx="6.5" /><Path d={icon === "activate" ? "M15.5 12h.01" : "M8.5 12h.01"} strokeWidth={5} /></>}
+      </Svg>
+    </Pressable>
+  );
+}
+
 function DataRow({ title, subtitle, value }: { title: string; subtitle: string; value: string | number }) {
   const { styles } = useAppTheme();
   return (
@@ -2247,6 +2416,15 @@ function SyncIcon() {
       <View style={styles.syncArrowBottom} />
     </View>
   );
+}
+
+function formatUserSaveError(message: string, translate?: (key: Parameters<typeof getTranslation>[1]) => string) {
+  if (message === "validation.min.string" || /mot_de_passe.*at least|password.*at least/i.test(message)) return translate?.("userPasswordShort") ?? "Le mot de passe doit contenir au moins 8 caractères.";
+  if (message === "validation.unique" || /already been taken|must be unique/i.test(message)) return translate?.("userEmailTaken") ?? "Cette adresse email est déjà utilisée.";
+  if (message === "validation.email" || /must be a valid email|email address is invalid/i.test(message)) return translate?.("userEmailInvalid") ?? "L’adresse email n’est pas valide.";
+  if (message === "validation.required" || /field is required|field.*required/i.test(message)) return translate?.("userRequired") ?? "Veuillez remplir tous les champs obligatoires.";
+  if (message.startsWith("Seuls le Propriétaire")) return translate?.("userDeletePermission") ?? message;
+  return message;
 }
 
 function money(value?: string | number) {

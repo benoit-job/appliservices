@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -33,6 +34,24 @@ class Transaction extends Model
         'valide_le' => 'datetime',
         'select_values' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope('gerant-activites-assignees', function (Builder $query) {
+            $user = auth()->user();
+            if (! $user || $user->role?->slug !== 'gerant') {
+                return;
+            }
+
+            $ids = Activite::query()->where('gerant_utilisateur_id', $user->id)->pluck('id')->map(fn ($id) => (string) $id)->all();
+            $query->where(function (Builder $transactions) use ($ids) {
+                $transactions->whereIn('activite_id', $ids);
+                foreach ($ids as $id) {
+                    $transactions->orWhereJsonContains('select_values->activite_id', $id);
+                }
+            });
+        });
+    }
 
     public function activite(): BelongsTo
     {

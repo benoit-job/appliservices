@@ -14,7 +14,7 @@ import { applyTheme, DEFAULT_THEME_ID, THEME_STORAGE_KEY, themes, type ThemeId }
 type ApiResponse<T> = T & { statut: "ok" | "erreur"; message?: string };
 type Permission = { id: number; nom: string; slug: string; roles?: Role[] };
 type Role = { id: number; nom: string; slug?: string; description?: string; permissions?: Permission[] };
-type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; derniere_connexion?: string; role?: { nom: string }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
+type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; derniere_connexion?: string; role?: { nom: string; slug?: string; permissions?: Permission[] }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug: string; a_versement_recurrent: boolean; frequence_versement: string; schema_champs?: Record<string, string> | null; icone?: string; couleur?: string; actif: boolean; activites_count?: number };
 type Activite = { id: number; type_activite_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; attributs?: Record<string, unknown>; type_activite?: { nom: string; couleur?: string }; gerant?: { nom: string; email: string } };
@@ -63,6 +63,8 @@ export default function Home() {
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [userSubmitting, setUserSubmitting] = useState(false);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
   const [refs, setRefs] = useState<References>({ types_activites: [], categories_transactions: [], activites: [], utilisateurs: [], roles: [] });
   const [dashboard, setDashboard] = useState<{ resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] }>({});
   const [vueEnsemble, setVueEnsemble] = useState<Graphique[]>([]);
@@ -95,6 +97,20 @@ export default function Home() {
   const [mounted, setMounted] = useState(false);
 
   const t = (key: Parameters<typeof getTranslation>[1]) => getTranslation(lang, key);
+  const can = (slug: string) => Boolean(user?.role?.permissions?.some((permission) => permission.slug === slug));
+  const canDeleteUsers = ["proprietaire", "super-admin-plateformes"].includes(user?.role?.slug ?? "");
+  const canAny = (...slugs: string[]) => slugs.some(can);
+  const routePermissions: Record<string, string[]> = {
+    "tableau-bord": ["voir-tableau-de-bord"], "vue-ensemble": ["voir-graphiques"],
+    activites: ["voir-activites", "gerer-les-activites"], versements: ["voir-echeances", "gerer-les-echeances", "saisir-des-transactions"],
+    depenses: ["voir-transactions", "saisir-des-transactions", "valider-des-transactions", "gerer-les-transactions"],
+    inventaire: ["voir-inventaire", "gerer-l-inventaire"], rapports: ["voir-rapports"],
+    "types-activites": ["voir-types-activites", "gerer-les-types-d-activites"], utilisateurs: ["voir-utilisateurs", "gerer-les-utilisateurs", "gerer-les-roles-et-permissions"],
+    roles: ["gerer-les-roles-et-permissions"], permissions: ["gerer-les-roles-et-permissions"], notifications: ["voir-notifications"],
+    audit: ["voir-audit"], parametres: ["voir-parametres", "gerer-les-parametres"], "info-plateforme": ["voir-plateformes", "gerer-les-plateformes"],
+    infos: ["voir-plateformes", "gerer-les-plateformes"],
+  };
+  const canOpenRoute = (key: string) => !routePermissions[key] || canAny(...routePermissions[key]);
 
   const api = useMemo(() => {
     return async <T,>(path: string, options: RequestInit = {}) => {
@@ -103,11 +119,14 @@ export default function Home() {
       if (!(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
       if (token) headers.set("Authorization", `Bearer ${token}`);
       const response = await fetch(`/api/v1/${path}`, { ...options, headers });
-      const json = (await response.json()) as ApiResponse<T>;
-      if (!response.ok || json.statut === "erreur") throw new Error(json.message ?? "Erreur API");
+      const json = (await response.json()) as ApiResponse<T> & { errors?: Record<string, string[]>; erreurs?: Record<string, string[]> };
+      if (!response.ok || json.statut === "erreur") {
+        const firstValidationError = Object.values(json.errors ?? json.erreurs ?? {}).flat()[0];
+        throw new Error(formatUserSaveError(firstValidationError ?? json.message ?? "Erreur API", t));
+      }
       return json;
     };
-  }, [token]);
+  }, [token, lang]);
 
   useEffect(() => {
     setMounted(true);
@@ -179,9 +198,14 @@ export default function Home() {
 
   async function chargerBase() {
     await runLoader(async () => {
+      const me = await api<{ utilisateur: User }>("moi");
+      setUser(me.utilisateur);
+      localStorage.setItem("koue_user", JSON.stringify(me.utilisateur));
       const [references, alertes] = await Promise.all([
         api<References>("references"),
-        api<{ donnees: NotificationItem[] }>("notifications"),
+        me.utilisateur.role?.permissions?.some((permission) => permission.slug === "voir-notifications")
+          ? api<{ donnees: NotificationItem[] }>("notifications")
+          : Promise.resolve({ donnees: [] }),
       ]);
       setRefs(references);
       setNotifications(alertes.donnees ?? []);
@@ -190,6 +214,7 @@ export default function Home() {
   }
 
   async function chargerRoute(nextRoute: string) {
+    if (!canOpenRoute(nextRoute)) return;
     await runLoader(async () => {
       if (nextRoute === "tableau-bord") setDashboard(await api("tableau-bord"));
       if (nextRoute === "vue-ensemble") {
@@ -302,12 +327,9 @@ export default function Home() {
       nom: profileForm.nom,
       email: profileForm.email,
       telephone: profileForm.telephone,
-      statut: profileForm.statut || "actif",
-      role_id: user.select_values?.role_id ?? (user.role_id ? [String(user.role_id)] : undefined),
-      select_values: user.select_values ?? undefined,
     };
 
-    await api(`utilisateurs/${user.id}`, { method: "PUT", body: JSON.stringify(payload) });
+    await api("moi", { method: "PUT", body: JSON.stringify({ nom: profileForm.nom, email: profileForm.email, telephone: profileForm.telephone }) });
     const response = await api<{ utilisateur: User }>("moi");
     localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
     setUser(response.utilisateur);
@@ -354,6 +376,7 @@ export default function Home() {
   }
 
   function openRoute(nextRoute: string) {
+    if (!canOpenRoute(nextRoute)) { showToast(t("permissionDenied") as string); return; }
     setRoute(nextRoute);
     setInfoMenuOpen(false);
     setUsersMenuOpen(false);
@@ -418,12 +441,129 @@ export default function Home() {
 
   async function submitUtilisateur(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    await api("utilisateurs", { method: "POST", body: JSON.stringify(data) });
-    event.currentTarget.reset();
-    await chargerBase();
-    await chargerRoute("utilisateurs");
-    showToast(t("userSaved"));
+    if (userSubmitting) return;
+    if (offlineMode) {
+      await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
+      return;
+    }
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    const roleId = String(data.role_id ?? "").trim();
+    const nom = String(data.nom ?? "").trim();
+    const email = String(data.email ?? "").trim();
+    const password = String(data.mot_de_passe ?? "");
+    if (!roleId || !nom || !email || (!editingUser && !password)) {
+      await Swal.fire({ title: t("userMissingTitle"), text: t("userRequired"), icon: "warning", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      await Swal.fire({ title: t("userEmailInvalidTitle"), text: t("userEmailInvalid"), icon: "warning", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+      return;
+    }
+    if (password && password.length < 8) {
+      await Swal.fire({ title: t("userPasswordShortTitle"), text: t("userPasswordShort"), icon: "warning", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+      return;
+    }
+
+    setUserSubmitting(true);
+    try {
+      const isEditing = Boolean(editingUser);
+      const payload = { ...data, role_id: Number(roleId), nom, email, mot_de_passe: password || null, select_values: editingUser?.select_values ?? undefined };
+      await api(isEditing ? `utilisateurs/${editingUser!.id}` : "utilisateurs", {
+        method: isEditing ? "PUT" : "POST",
+        body: JSON.stringify(payload),
+      });
+      form.reset();
+      setEditingUser(null);
+      await chargerBase();
+      await chargerRoute("utilisateurs");
+      showToast(isEditing ? t("userUpdated") : t("userSaved"));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Impossible d’enregistrer l’utilisateur.";
+      await Swal.fire({ title: "Enregistrement impossible", text: formatUserSaveError(message, t), icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+    } finally {
+      setUserSubmitting(false);
+    }
+  }
+
+  async function changerStatutUtilisateur(utilisateur: User) {
+    if (offlineMode) {
+      await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
+      return;
+    }
+    const actif = utilisateur.statut === "actif";
+    const statut = actif ? "desactive" : "actif";
+    const action = actif ? t("userDisable") : t("userEnable");
+    const confirmation = await Swal.fire({
+      title: (actif ? t("userConfirmDisable") : t("userConfirmEnable")).replace("{{name}}", utilisateur.nom),
+      text: t("userStatusText").replace("{{name}}", utilisateur.nom).replace("{{status}}", actif ? t("userInactive") : t("userActive")),
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: action,
+      cancelButtonText: t("cancel"),
+      confirmButtonColor: actif ? "#c0392b" : "#176b50",
+      background: "var(--surface)",
+      color: "var(--text)",
+      width: 360,
+      padding: "14px",
+      customClass: { popup: "user-confirm-swal" },
+    });
+    if (!confirmation.isConfirmed) return;
+
+    try {
+      await api(`utilisateurs/${utilisateur.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          role_id: utilisateur.role_id ?? null,
+          nom: utilisateur.nom,
+          email: utilisateur.email,
+          mot_de_passe: null,
+          telephone: utilisateur.telephone ?? "",
+          statut,
+          select_values: utilisateur.select_values ?? undefined,
+        }),
+      });
+      await chargerBase();
+      await chargerRoute("utilisateurs");
+      await Swal.fire({ title: t("userStatusUpdated"), text: t("userStatusText").replace("{{name}}", utilisateur.nom).replace("{{status}}", actif ? t("userInactive") : t("userActive")), icon: "success", timer: 1600, showConfirmButton: false, width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+    } catch (err) {
+      await Swal.fire({ title: "Changement impossible", text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+    }
+  }
+
+  async function supprimerUtilisateur(utilisateur: User) {
+    if (offlineMode) {
+      await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
+      return;
+    }
+    if (utilisateur.id === user?.id) {
+      await Swal.fire({ title: "Action impossible", text: t("userDeleteSelf"), icon: "warning", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+      return;
+    }
+    const confirmation = await Swal.fire({
+      title: t("userDeleteTitle"),
+      text: t("userDeleteText").replace("{{name}}", utilisateur.nom),
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: t("userDeleteConfirm"),
+      cancelButtonText: t("cancel"),
+      confirmButtonColor: "#c0392b",
+      background: "var(--surface)",
+      color: "var(--text)",
+      width: 360,
+      padding: "14px",
+      customClass: { popup: "user-confirm-swal" },
+    });
+    if (!confirmation.isConfirmed) return;
+
+    try {
+      await api(`utilisateurs/${utilisateur.id}`, { method: "DELETE" });
+      await chargerBase();
+      await chargerRoute("utilisateurs");
+      await Swal.fire({ title: t("userDeleted"), icon: "success", timer: 1500, showConfirmButton: false, width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+    } catch (err) {
+      await Swal.fire({ title: "Suppression impossible", text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+    }
   }
 
   async function submitParametres(event: FormEvent<HTMLFormElement>) {
@@ -674,12 +814,12 @@ export default function Home() {
         <aside className="sidebar">
           <div className="brand"><img src="/logo-koue.svg" alt="" /><strong>KOUE</strong></div>
           <nav>
-            {routes.map(([key, label, icon]) => {
+            {routes.filter(([key]) => canOpenRoute(key)).map(([key, label, icon]) => {
               const isUsersRoot = key === "utilisateurs";
               const usersActive = route === "utilisateurs" || route === "roles" || route === "permissions";
               return (
               <div key={key} className={key === "infos" || isUsersRoot ? "nav-item-with-popover" : undefined}>
-                <button className={(route === key || (isUsersRoot && usersActive)) ? "active" : ""} onClick={() => {
+                <button className={`${(route === key || (isUsersRoot && usersActive)) ? "active" : ""} ${(isUsersRoot || key === "infos") ? "nav-parent" : ""}`} onClick={() => {
                   if (isUsersRoot) {
                     setUsersMenuOpen((value) => !value);
                     return;
@@ -689,7 +829,7 @@ export default function Home() {
                     return;
                   }
                   openRoute(key);
-                }} title={t(label)} aria-label={t(label)} aria-expanded={isUsersRoot ? usersMenuOpen : key === "infos" ? infoMenuOpen : undefined}><span>{icon}</span>{t(label as any)}</button>
+                }} title={t(label)} aria-label={t(label)} aria-expanded={isUsersRoot ? usersMenuOpen : key === "infos" ? infoMenuOpen : undefined}><span>{icon}</span><span className="nav-label">{t(label as any)}</span>{(isUsersRoot || key === "infos") && <span className={`nav-chevron ${(isUsersRoot ? usersMenuOpen : infoMenuOpen) ? "is-open" : ""}`} aria-hidden="true" />}</button>
                 {isUsersRoot && usersMenuOpen && (
                   <div className="subnav" role="menu" aria-label={t("usersMenu")}>
                     <button type="button" className={route === "utilisateurs" ? "active" : ""} onClick={() => openRoute("utilisateurs")}>{t("users")}</button>
@@ -714,6 +854,9 @@ export default function Home() {
             <button className="icon-button menu-button" type="button" onClick={toggleNavigation} aria-label="Ouvrir ou fermer le menu" aria-expanded={mobileMenuOpen || !sidebarCollapsed}>☰</button>
             <label className="search">⌕<input placeholder="Search in Koue Manager" /></label>
             <div className="top-actions">
+              <button className={`icon-button refresh-button${loading ? " is-refreshing" : ""}`} type="button" onClick={() => void chargerRoute(route)} disabled={loading} title={t("refresh")} aria-label={t("refresh")}>
+                <svg className="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" /></svg>
+              </button>
               <button className="icon-button" type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); }} title="Plein écran">▦</button>
               <button
                 className={`icon-button ${offlineMode ? "active" : ""}`}
@@ -765,6 +908,7 @@ export default function Home() {
 
   function renderRoute() {
     if (!user) return null;
+    if (!canOpenRoute(route)) return <PageTitle title={t("permissionDenied") as string} subtitle={t("permissionDeniedDescription") as string} />;
     const resume = dashboard.resume;
 
     if (route === "tableau-bord") {
@@ -915,7 +1059,7 @@ export default function Home() {
 
     if (route === "rapports") {
       return <>
-        <PageTitle title={t("reports")} subtitle={t("reportsSubtitle")} action={<button className="btn gold" onClick={() => void figerRapport()}>{t("freeze")}</button>} />
+        <PageTitle title={t("reports")} subtitle={t("reportsSubtitle")} action={can("figer-les-rapports") ? <button className="btn gold" onClick={() => void figerRapport()}>{t("freeze")}</button> : undefined} />
         <form className="filter-row" onSubmit={filtrerRapport}>
           <input name="debut" type="date" defaultValue={rapport?.periode?.debut ?? new Date().toISOString().slice(0, 10)} />
           <input name="fin" type="date" defaultValue={rapport?.periode?.fin ?? new Date().toISOString().slice(0, 10)} />
@@ -963,24 +1107,40 @@ export default function Home() {
       return <>
         <PageTitle title={t("users")} subtitle={t("usersSubtitle")} />
         <Grid>
-          <Panel title={t("newUser") ?? "Nouvel utilisateur"}>
-            <form className="form compact" onSubmit={submitUtilisateur}>
-              <Select name="role_id" label="Rôle" items={roles.length > 0 ? roles : refs.roles} loading={loading} />
-              <input name="nom" placeholder="Nom complet" required />
-              <input name="email" type="email" placeholder="Email" required />
+          <Panel title={editingUser ? t("userEditTitle") : t("newUser") ?? "Nouvel utilisateur"}>
+            <form key={editingUser?.id ?? "new-user"} className="form compact" onSubmit={submitUtilisateur} noValidate>
+              <Select name="role_id" label="Rôle" items={roles.length > 0 ? roles : refs.roles} loading={loading} defaultValue={editingUser?.role_id ? String(editingUser.role_id) : undefined} />
+              <input name="nom" placeholder="Nom complet" defaultValue={editingUser?.nom ?? ""} />
+              <input name="email" type="email" placeholder="Email" defaultValue={editingUser?.email ?? ""} />
               <div style={{ position: "relative" }}>
-                <input name="mot_de_passe" type={showUserPassword ? "text" : "password"} placeholder="Mot de passe" required style={{ width: "100%", paddingRight: "40px" }} />
+                <input name="mot_de_passe" type={showUserPassword ? "text" : "password"} placeholder={editingUser ? t("userNewPassword") : `${t("password")} (8 caractères minimum)`} minLength={8} required={!editingUser} style={{ width: "100%", paddingRight: "40px" }} />
                 <button type="button" className="password-toggle" onClick={() => setShowUserPassword(!showUserPassword)} aria-label={showUserPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"} style={{ position: "absolute", right: "10px", top: "50%", transform: "translateY(-50%)", border: "0", background: "none", cursor: "pointer", fontSize: "18px" }}>{showUserPassword ? "🙈" : "👁️"}</button>
               </div>
-              <input name="telephone" placeholder="Téléphone" />
-              <OptionSelect name="statut" label="Statut" defaultValue="actif" items={[{ value: "actif", label: "Actif" }, { value: "suspendu", label: "Suspendu" }, { value: "desactive", label: "Désactivé" }]} loading={loading} />
-              <button className="btn primary">Enregistrer</button>
+              <input name="telephone" placeholder="Téléphone" defaultValue={editingUser?.telephone ?? ""} />
+              <OptionSelect name="statut" label={t("status")} defaultValue={editingUser?.statut ?? "actif"} items={[{ value: "actif", label: t("userActive") }, { value: "suspendu", label: t("userSuspended") }, { value: "desactive", label: t("userInactive") }]} loading={loading} />
+              <button className="btn primary user-save-button" type="submit" disabled={userSubmitting} aria-busy={userSubmitting}>
+                {userSubmitting && <span className="user-save-spinner" aria-hidden="true" />}
+                {userSubmitting ? t("userSaving") : editingUser ? t("userSaveChanges") : t("save")}
+              </button>
+              {editingUser && <button className="btn" type="button" disabled={userSubmitting} onClick={() => setEditingUser(null)}>{t("userCancelEdit")}</button>}
             </form>
           </Panel>
           <Panel title="Liste des comptes">
             <Table
                   loading={loading}
-                  heads={["Nom", "Email", "Rôle", "Téléphone", "Statut"]} rows={utilisateurs.map((u) => [u.nom, u.email, u.role?.nom ?? "-", u.telephone ?? "-", pill(u.statut ?? "actif")])} />
+                  heads={["Nom", "Email", "Rôle", "Téléphone", "Statut", t("userActions")]}
+                  rows={utilisateurs.map((u) => [
+                    u.nom,
+                    u.email,
+                    u.role?.nom ?? "-",
+                    u.telephone ?? "-",
+                    <UserStatusPill key={`user-status-${u.id}`} status={u.statut ?? "actif"} labels={{ active: t("userActive"), inactive: t("userInactive"), suspended: t("userSuspended") }} />,
+                    <span className="icon-actions user-icon-actions" key={`user-actions-${u.id}`}>
+                      <IconButton label={`${t("edit")} ${u.nom}`} icon="edit" onClick={() => setEditingUser(u)} />
+                      <IconButton label={`${u.statut === "actif" ? t("userDisable") : t("userEnable")} ${u.nom}`} icon={u.statut === "actif" ? "deactivate" : "activate"} tone={u.statut === "actif" ? "warning" : "success"} onClick={() => void changerStatutUtilisateur(u)} />
+                      {canDeleteUsers && <IconButton label={`${t("delete")} ${u.nom}`} icon="delete" tone="danger" onClick={() => void supprimerUtilisateur(u)} />}
+                    </span>,
+                  ])} />
           </Panel>
         </Grid>
       </>;
@@ -1342,22 +1502,27 @@ function ActionGroup({ children }: { children: ReactNode }) {
   return <span className="action-group">{children}</span>;
 }
 
-function IconButton({ label, icon, tone = "default", onClick }: { label: string; icon: "edit" | "delete"; tone?: "default" | "danger"; onClick: () => void }) {
+function IconButton({ label, icon, tone = "default", onClick }: { label: string; icon: "edit" | "delete" | "activate" | "deactivate"; tone?: "default" | "danger" | "success" | "warning"; onClick: () => void }) {
   return (
-    <button className={`table-icon-button ${tone === "danger" ? "danger" : ""}`} type="button" onClick={onClick} title={label} aria-label={label}>
+    <button className={`table-icon-button ${tone}`} type="button" onClick={onClick} title={label} aria-label={label}>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {icon === "edit" ? (
           <>
             <path d="M12 20h9" />
             <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
           </>
-        ) : (
+        ) : icon === "delete" ? (
           <>
             <path d="M3 6h18" />
             <path d="M8 6V4h8v2" />
             <path d="M19 6l-1 14H6L5 6" />
             <path d="M10 11v5" />
             <path d="M14 11v5" />
+          </>
+        ) : (
+          <>
+            <rect x="2.5" y="5.5" width="19" height="13" rx="6.5" />
+            <circle cx={icon === "activate" ? "15.5" : "8.5"} cy="12" r="3.5" fill="currentColor" stroke="none" />
           </>
         )}
       </svg>
@@ -1470,7 +1635,7 @@ if (typeof document !== "undefined" && !document.getElementById(DT_STYLE_ID)) {
   document.head.appendChild(s);
 }
 
-const PAGE_SIZE_DEFAULT = 15;
+const PAGE_SIZE_DEFAULT = 10;
 
 function Table({
   heads,
@@ -1780,7 +1945,7 @@ function selectMessage(key: "loadingData" | "noResults") {
   return getTranslation(currentLanguage, key);
 }
 
-function Select({ name, label, items, optional = false, loading = false }: { name: string; label: string; items: Named[]; optional?: boolean; loading?: boolean }) {
+function Select({ name, label, items, optional = false, loading = false, defaultValue }: { name: string; label: string; items: Named[]; optional?: boolean; loading?: boolean; defaultValue?: string }) {
   return <ReactSelect
     className="koue-multi-select"
     classNamePrefix="koue-select"
@@ -1795,6 +1960,7 @@ function Select({ name, label, items, optional = false, loading = false }: { nam
     noOptionsMessage={() => selectMessage(loading ? "loadingData" : "noResults")}
     loadingMessage={() => selectMessage("loadingData")}
     options={items.map((item) => ({ value: String(item.id), label: item.nom }))}
+    defaultValue={defaultValue ? items.filter((item) => String(item.id) === defaultValue).map((item) => ({ value: String(item.id), label: item.nom })) : undefined}
     name={name}
   />;
 }
@@ -1834,9 +2000,25 @@ function PaymentSelect({ loading = false }: { loading?: boolean }) {
   />;
 }
 
+function formatUserSaveError(message: string, translate?: (key: Parameters<typeof getTranslation>[1]) => string) {
+  if (message === "validation.min.string") return translate?.("userPasswordShort") ?? "Le mot de passe doit contenir au moins 8 caractères.";
+  if (message === "validation.unique" || /already been taken|must be unique/i.test(message)) return translate?.("userEmailTaken") ?? "Cette adresse email est déjà utilisée.";
+  if (message === "validation.email" || /must be a valid email|email address is invalid/i.test(message)) return translate?.("userEmailInvalid") ?? "L’adresse email n’est pas valide.";
+  if (message === "validation.required" || /field is required|field.*required/i.test(message)) return translate?.("userRequired") ?? "Veuillez remplir tous les champs obligatoires.";
+  if (/mot_de_passe.*at least|password.*at least/i.test(message)) return translate?.("userPasswordShort") ?? "Le mot de passe doit contenir au moins 8 caractères.";
+  if (message.startsWith("Seuls le Propriétaire")) return translate?.("userDeletePermission") ?? message;
+  return message;
+}
+
 function pill(value: string) {
   const cls = ["paye", "actif", "revenu", "valide"].includes(value) ? "green" : ["en_retard", "impaye", "rejete"].includes(value) ? "red" : "gold";
   return <span className={`pill ${cls}`}>{value.replaceAll("_", " ")}</span>;
+}
+
+function UserStatusPill({ status, labels }: { status: string; labels: { active: string; inactive: string; suspended: string } }) {
+  if (status === "desactive") return <span className="pill user-status user-inactive">{labels.inactive}</span>;
+  if (status === "suspendu") return <span className="pill user-status user-suspended">{labels.suspended}</span>;
+  return <span className="pill user-status user-active">{labels.active}</span>;
 }
 
 function money(value?: string | number) {

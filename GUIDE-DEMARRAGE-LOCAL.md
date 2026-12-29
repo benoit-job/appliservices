@@ -1,6 +1,6 @@
 # PHRASE POUR TOUTES LES PROMPTS
 
-NB : n'oubli pas le système de couleurs, de langue, de police et du mode deconnecté
+NB : n'oubli pas le système de couleurs, de langue, de police et du mode deconnecté ainsi que le systèmes de role et permissions
 
 # Démarrer KOUE MANAGER en local
 
