@@ -727,6 +727,16 @@ body .user-confirm-swal .swal2-actions { margin-top: 10px; gap: 8px; }
   font-weight: 900;
 }
 
+.icon-button.connection-offline {
+  color: #fff;
+  background: #c62828;
+}
+
+.icon-button.connection-offline:hover:not(:disabled) {
+  color: #fff;
+  background: #b71c1c;
+}
+
 .menu-button {
   font-size: 21px;
 }

@@ -48,6 +48,7 @@ export function createAppStyles(c: ThemeColors) {
       borderColor: c.primaryBorder,
     },
     syncBtnActive: { backgroundColor: c.accentBg, borderColor: c.gold },
+    syncBtnOffline: { backgroundColor: "#c62828", borderColor: "#b71c1c" },
     syncBadge: {
       position: "absolute",
       top: 5,

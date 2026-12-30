@@ -16,6 +16,19 @@ const resolveApiBaseUrl = () => {
 
 const API_URL = resolveApiBaseUrl();
 
+export async function checkApiConnectivity() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(`${API_URL}/moi`, { method: "GET", headers: { Accept: "application/json" }, signal: controller.signal });
+    return response.status > 0;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   response: unknown;

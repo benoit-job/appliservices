@@ -22,7 +22,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { MultiSelect } from "react-native-element-dropdown";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
-import { ApiError, api, clearToken, getToken, login, setToken } from "./src/api/client";
+import { ApiError, api, checkApiConnectivity, clearToken, getToken, login, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
 import { ChartGrid } from "./src/components/ChartPanel";
 import { ThemePicker } from "./src/components/ThemePicker";
@@ -248,9 +248,12 @@ export default function App() {
   }>({ activites: [], categories_transactions: [], types_activites: [], utilisateurs: [], roles: [] });
   const [offlineCount, setOfflineCount] = useState(0);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [connectionAvailable, setConnectionAvailable] = useState(true);
+  const isDisconnected = offlineMode || !connectionAvailable;
   const [offlineLoading, setOfflineLoading] = useState(false);
   const [resolvingOperationId, setResolvingOperationId] = useState<string | null>(null);
   const queueSyncLock = useRef(false);
+  const connectionAvailableRef = useRef(true);
   const [email, setEmail] = useState("admin@kouemanager.local");
   const [password, setPassword] = useState("Admin@1234");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
@@ -357,7 +360,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!ready || !user || offlineMode) return;
+    if (!ready || !user || isDisconnected) return;
     const syncPending = async () => {
       const queue = await getQueue();
       if (queue.some((operation) => operation.status === "pending")) void retryQueueSync();
@@ -367,7 +370,32 @@ export default function App() {
       if (state === "active") void syncPending();
     });
     return () => subscription.remove();
-  }, [ready, user, offlineMode]);
+  }, [ready, user, isDisconnected]);
+
+  useEffect(() => {
+    if (!ready || !user) return;
+    let active = true;
+    let checking = false;
+    const checkConnection = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const available = await checkApiConnectivity();
+        if (active && connectionAvailableRef.current !== available) {
+          const wasDisconnected = offlineMode || !connectionAvailableRef.current;
+          const isNowDisconnected = offlineMode || !available;
+          connectionAvailableRef.current = available;
+          setConnectionAvailable(available);
+          if (wasDisconnected !== isNowDisconnected) showToast(t(isNowDisconnected ? "connectionOffline" : "connectionOnline"));
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    void checkConnection();
+    const interval = setInterval(() => { if (AppState.currentState === "active") void checkConnection(); }, 12000);
+    return () => { active = false; clearInterval(interval); };
+  }, [ready, user, lang, offlineMode]);
 
   async function bootstrap() {
     const savedLang = await AsyncStorage.getItem("koue_lang");
@@ -604,7 +632,7 @@ export default function App() {
 
     const editingId = editingTransactionId;
     const operationId = resolvingOperationId ?? createOperationId();
-    if (offlineMode) {
+    if (isDisconnected) {
       if (editingId && receipt) payload._method = "PUT";
       await enqueueOperation({ id: operationId, path: editingId ? `transactions/${editingId}` : "transactions", method: editingId && !receipt ? "PUT" : "POST", payload, status: "pending", lastError: undefined });
       setOfflineCount((await getQueue()).length);
@@ -682,7 +710,7 @@ export default function App() {
     }
 
     const payload = { ...activiteDraft, gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id || null, attributs: parseJsonObject(activiteDraft.attributs) };
-    if (offlineMode) {
+    if (isDisconnected) {
       await enqueueOperation({ path: editingActivityId ? `activites/${editingActivityId}` : "activites", method: editingActivityId ? "PUT" : "POST", payload });
       setOfflineCount((await getQueue()).length);
       showToast(t("operationQueued"));
@@ -714,7 +742,7 @@ export default function App() {
     }
 
     const payload = { ...articleDraft, attributs: articles.find((item) => item.id === editingArticleId)?.attributs ?? {} };
-    if (offlineMode) {
+    if (isDisconnected) {
       await enqueueOperation({ path: editingArticleId ? `inventaire/${editingArticleId}` : "inventaire", method: editingArticleId ? "PUT" : "POST", payload });
       setOfflineCount((await getQueue()).length);
       showToast(t("operationQueued"));
@@ -740,7 +768,7 @@ export default function App() {
       { text: t("delete"), style: "destructive", onPress: () => { void (async () => {
         setDeletingRecordId(id);
         try {
-          if (offlineMode) {
+          if (isDisconnected) {
             await enqueueOperation({ path: `${type}/${id}`, method: "DELETE", payload: null });
             setOfflineCount((await getQueue()).length);
             showToast(t("operationQueued"));
@@ -781,7 +809,7 @@ export default function App() {
     }
 
     const { article_id, ...payload } = mouvementDraft;
-    if (offlineMode) {
+    if (isDisconnected) {
       await enqueueOperation({ path: `inventaire/${selectedArticleIds[0]}/mouvements`, method: "POST", payload: { ...payload, article_inventaire_id: selectedArticleIds } });
       setOfflineCount((await getQueue()).length);
       setMouvementDraft({ article_id: "", type_mouvement: "entree", quantite: "", motif: "", date_mouvement: today() });
@@ -794,14 +822,14 @@ export default function App() {
   }
 
   async function filtrerRapportMobile() {
-    if (offlineMode) { Alert.alert(t("offline"), t("reportOnlineOnly")); return; }
+    if (isDisconnected) { Alert.alert(t("offline"), t("reportOnlineOnly")); return; }
     const query = new URLSearchParams(rapportDraft).toString();
     setRapport((await api<{ donnees: Rapport }>(`rapports/bilan?${query}`)).donnees);
   }
 
   async function figerRapportMobile() {
     if (!can("figer-les-rapports")) { Alert.alert(t("permissionDenied")); return; }
-    if (offlineMode) { Alert.alert(t("offline"), t("reportOnlineOnly")); return; }
+    if (isDisconnected) { Alert.alert(t("offline"), t("reportOnlineOnly")); return; }
     const query = rapport?.periode ? new URLSearchParams(rapport.periode).toString() : new URLSearchParams(rapportDraft).toString();
     await api(`rapports/figer?${query}`, { method: "POST", body: "{}" });
     showToast(t("reportArchived"));
@@ -843,7 +871,7 @@ export default function App() {
     }
 
     const payload = { ...typeDraft, slug: typeDraft.slug || undefined, actif: true, schema_champs: parseSchema(typeDraft.schema_champs) };
-    if (offlineMode) {
+    if (isDisconnected) {
       await enqueueOperation({ path: "types-activites", method: "POST", payload });
       setOfflineCount((await getQueue()).length);
       setTypeDraft({ nom: "", slug: "", frequence_versement: "aucun", a_versement_recurrent: false, icone: "", couleur: "", schema_champs: "" });
@@ -858,7 +886,7 @@ export default function App() {
 
   async function submitUtilisateurMobile() {
     if (userSaving) return;
-    if (offlineMode) {
+    if (isDisconnected) {
       Alert.alert(t("offline"), t("userOnlineOnly"));
       return;
     }
@@ -910,7 +938,7 @@ export default function App() {
   }
 
   async function changerStatutUtilisateurMobile(utilisateur: User, statut: "actif" | "desactive") {
-    if (offlineMode) {
+    if (isDisconnected) {
       Alert.alert(t("offline"), t("userOnlineOnly"));
       return;
     }
@@ -945,7 +973,7 @@ export default function App() {
   }
 
   async function supprimerUtilisateurMobile(utilisateur: User) {
-    if (offlineMode) {
+    if (isDisconnected) {
       Alert.alert(t("offline"), t("userOnlineOnly"));
       return;
     }
@@ -1071,7 +1099,7 @@ export default function App() {
   }
 
   async function validerTransactionMobile(transactionId: number, statut: "valide" | "rejete") {
-    if (offlineMode) {
+    if (isDisconnected) {
       Alert.alert(t("offline"), t("transactionValidationOnlineOnly"));
       return;
     }
@@ -1188,8 +1216,14 @@ export default function App() {
     try {
       if (goingOffline) {
         await new Promise((resolve) => setTimeout(resolve, 900));
+        showToast(t("connectionOffline"));
       } else {
-        await retryQueueSync();
+        if (connectionAvailable) {
+          await retryQueueSync();
+          showToast(t("connectionOnline"));
+        } else {
+          showToast(t("connectionOffline"));
+        }
       }
     } catch (error) {
       Alert.alert(t("syncErrorTitle"), error instanceof Error ? error.message : t("syncError"));
@@ -1429,22 +1463,19 @@ export default function App() {
                 </View>
               )}
               <Pressable
-                style={[styles.syncBtn, offlineCount > 0 && styles.syncBtnActive]}
+                style={[styles.syncBtn, offlineCount > 0 && styles.syncBtnActive, isDisconnected && styles.syncBtnOffline]}
                 onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setSyncTooltip(false); void toggleOfflineMode(); }}
                 onLongPress={() => setSyncTooltip(true)}
                 onPressOut={() => setSyncTooltip(false)}
-                accessibilityLabel={offlineMode ? t("switchInline") : t("switchOffline")}
+                accessibilityLabel={isDisconnected ? t("connectionOffline") : t("connectionOnline")}
               >
-                <SyncIcon />
+                <SyncIcon offline={isDisconnected} />
                 {offlineCount > 0 && (
                   <View style={styles.syncBadge}>
                     <Text style={styles.syncBadgeText}>{offlineCount}</Text>
                   </View>
                 )}
               </Pressable>
-              <Text style={{ color: offlineMode ? colors.gold : colors.muted, fontSize: 9, textAlign: "center" }}>
-                {offlineMode ? t("offline") : t("inline")}
-              </Text>
             </View>
 
             <View style={{ position: "relative", zIndex: 2000 }}>
@@ -1708,7 +1739,7 @@ export default function App() {
               item.mode_paiement,
               money(item.montant),
               <View key="acts" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                {item.statut_validation === "en_attente" && can("valider-des-transactions") && !offlineMode ? <><ActionIconButton icon="check" label={t("validate")} onPress={() => void validerTransactionMobile(item.id, "valide")} /><ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} /></> : <TransactionStatusPill status={item.statut_validation ?? "valide"} />}
+                {item.statut_validation === "en_attente" && can("valider-des-transactions") && !isDisconnected ? <><ActionIconButton icon="check" label={t("validate")} onPress={() => void validerTransactionMobile(item.id, "valide")} /><ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} /></> : <TransactionStatusPill status={item.statut_validation ?? "valide"} />}
                 {can("gerer-les-transactions") && <><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} /></>}
                 {deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}
               </View>
@@ -1768,7 +1799,7 @@ export default function App() {
             <Field label={t("end")} value={rapportDraft.fin} onChangeText={(value) => setRapportDraft((draft) => ({ ...draft, fin: value }))} placeholder="YYYY-MM-DD" />
             <View style={styles.actionRowButtons}>
               <Pressable style={[styles.primary, styles.actionButton]} onPress={() => void filtrerRapportMobile()}><Text style={styles.primaryText}>{t("filter")}</Text></Pressable>
-              {can("figer-les-rapports") && <Pressable disabled={offlineMode} style={[styles.secondary, styles.actionButton, offlineMode && { opacity: 0.6 }]} onPress={() => void figerRapportMobile()}><Text style={styles.secondaryText}>{t("freeze")}</Text></Pressable>}
+              {can("figer-les-rapports") && <Pressable disabled={isDisconnected} style={[styles.secondary, styles.actionButton, isDisconnected && { opacity: 0.6 }]} onPress={() => void figerRapportMobile()}><Text style={styles.secondaryText}>{t("freeze")}</Text></Pressable>}
             </View>
             <View style={[styles.actionRowButtons, { marginTop: 10 }]}>
               <Pressable disabled={!rapport?.activites?.length} style={[styles.primary, styles.actionButton, { opacity: rapport?.activites?.length ? 1 : 0.55 }]} onPress={() => void exporterRapportExcelMobile()}><ReportExportIcon format="excel" /><Text style={styles.primaryText}>{t("exportExcel")}</Text></Pressable>
@@ -2058,8 +2089,8 @@ export default function App() {
           <View style={[styles.card, { padding: 14, marginBottom: 14 }]}>
             <Text style={{ color: colors.muted, marginBottom: 10 }}>{t("pushHint")}</Text>
             <Pressable
-              disabled={pushSaving || offlineMode}
-              style={[styles.primary, (pushSaving || offlineMode) && { opacity: 0.6 }]}
+              disabled={pushSaving || isDisconnected}
+              style={[styles.primary, (pushSaving || isDisconnected) && { opacity: 0.6 }]}
               onPress={() => void togglePushNotifications()}
             >
               {pushSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : (
@@ -2857,18 +2888,20 @@ function LogoutIcon() {
   );
 }
 
-function SyncIcon() {
+function SyncIcon({ offline = false }: { offline?: boolean }) {
   const { styles } = useAppTheme();
+  const offlineArc = { borderColor: "#fff" as const };
+  const offlineArrow = { borderLeftColor: "#fff" as const };
   return (
     <View style={styles.syncIcon} pointerEvents="none">
       {/* Arc superieur */}
-      <View style={styles.syncArcTop} />
+      <View style={[styles.syncArcTop, offline && offlineArc, offline && { borderBottomColor: "transparent", borderLeftColor: "transparent" }]} />
       {/* Arc inferieur */}
-      <View style={styles.syncArcBottom} />
+      <View style={[styles.syncArcBottom, offline && offlineArc, offline && { borderTopColor: "transparent", borderRightColor: "transparent" }]} />
       {/* Fleche haut droite */}
-      <View style={styles.syncArrowTop} />
+      <View style={[styles.syncArrowTop, offline && offlineArrow]} />
       {/* Fleche bas gauche */}
-      <View style={styles.syncArrowBottom} />
+      <View style={[styles.syncArrowBottom, offline && offlineArrow]} />
     </View>
   );
 }

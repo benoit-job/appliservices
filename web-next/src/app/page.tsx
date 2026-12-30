@@ -69,6 +69,9 @@ export default function Home() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offlineMode, setOfflineMode] = useState(false);
+  const [connectionAvailable, setConnectionAvailable] = useState(true);
+  const isDisconnected = offlineMode || !connectionAvailable;
+  const connectionAvailableRef = useRef(true);
   const [offlineQueue, setOfflineQueue] = useState<WebOfflineOperation[]>([]);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
@@ -168,6 +171,44 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    let checking = false;
+    const updateConnection = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        let available = navigator.onLine;
+        if (available) {
+          const controller = new AbortController();
+          const timeout = window.setTimeout(() => controller.abort(), 4500);
+          try {
+            const response = await fetch("/api/v1/moi", { cache: "no-store", signal: controller.signal, headers: { Accept: "application/json" } });
+            available = response.status < 500;
+          } catch { available = false; }
+          finally { window.clearTimeout(timeout); }
+        }
+        if (active && connectionAvailableRef.current !== available) {
+          connectionAvailableRef.current = available;
+          setConnectionAvailable(available);
+          showToast(t(available ? "connectionOnline" : "connectionOffline"));
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    void updateConnection();
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    const interval = window.setInterval(() => { void updateConnection(); }, 12000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
+  }, [lang]);
+
+  useEffect(() => {
     if (token) void chargerBase();
   }, [token]);
 
@@ -211,14 +252,20 @@ export default function Home() {
   }
 
   async function toggleOfflineMode() {
-    if (offlineMode && user) {
+    if (!offlineMode) {
+      setOfflineMode(true);
+      showToast(t("connectionOffline"));
+      return;
+    }
+    setOfflineMode(false);
+    if (connectionAvailable && user) {
       const result = await flushOfflineQueue(user.id, api, can);
       setOfflineQueue(result.queue);
       if (result.interrupted) showToast(result.interrupted);
       const conflict = result.queue.find((item) => item.status === "conflict");
       if (conflict) await reviewOfflineConflict(conflict);
-    }
-    setOfflineMode((value) => !value);
+      showToast(t("connectionOnline"));
+    } else showToast(t("connectionOffline"));
   }
 
   function queueOfflineWrite(path: string, method: WebOfflineOperation["method"], payload: unknown, permission: string) {
@@ -466,7 +513,7 @@ export default function Home() {
     const data = Object.fromEntries(new FormData(form));
     const editing = editingActivity;
     const payload = { ...data, attributs: parseJsonObject(data.attributs), statut: data.statut || "actif" };
-    if (offlineMode) {
+    if (isDisconnected) {
       queueOfflineWrite(editing ? `activites/${editing.id}` : "activites", editing ? "PUT" : "POST", payload, "gerer-les-activites");
       form.reset(); setEditingActivity(null); return;
     }
@@ -491,10 +538,10 @@ export default function Home() {
     if (justificatif instanceof File && justificatif.size === 0) data.delete("justificatif");
     const editing = editingTransaction;
     const file = data.get("justificatif");
-    if (offlineMode && file instanceof File && file.size > 3 * 1024 * 1024) {
+    if (isDisconnected && file instanceof File && file.size > 3 * 1024 * 1024) {
       await Swal.fire({ title: t("offline"), text: t("receiptOfflineTooLarge"), icon: "warning", width: 360 }); return;
     }
-    if (offlineMode) {
+    if (isDisconnected) {
       const payload: Record<string, unknown> = Object.fromEntries(data.entries());
       if (file instanceof File && file.size > 0) payload.justificatif = { dataUrl: await fileToDataUrl(file), name: file.name, type: file.type || "application/octet-stream" };
       queueOfflineWrite(editing ? `transactions/${editing.id}` : "transactions", editing ? "PUT" : "POST", payload, editing ? "gerer-les-transactions" : "saisir-des-transactions");
@@ -521,7 +568,7 @@ export default function Home() {
     const data = Object.fromEntries(new FormData(form));
     const editing = editingArticle;
     const payload = { ...data, attributs: editing?.attributs ?? {} };
-    if (offlineMode) {
+    if (isDisconnected) {
       queueOfflineWrite(editing ? `inventaire/${editing.id}` : "inventaire", editing ? "PUT" : "POST", payload, "gerer-l-inventaire");
       form.reset(); setEditingArticle(null); return;
     }
@@ -542,7 +589,7 @@ export default function Home() {
     const key = `${kind}-${id}`;
     const result = await Swal.fire({ title: t("deleteRecordTitle"), text: t("deleteRecordText"), icon: "warning", showCancelButton: true, confirmButtonColor: "var(--red)", cancelButtonColor: "var(--muted)", confirmButtonText: t("delete"), cancelButtonText: t("cancel"), width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" }, background: "var(--surface)", color: "var(--text)" });
     if (!result.isConfirmed) return;
-    if (offlineMode) {
+    if (isDisconnected) {
       queueOfflineWrite(`${kind}/${id}`, "DELETE", null, kind === "activites" ? "gerer-les-activites" : kind === "transactions" ? "gerer-les-transactions" : "gerer-l-inventaire");
       return;
     }
@@ -561,7 +608,7 @@ export default function Home() {
     const data = Object.fromEntries(new FormData(event.currentTarget));
     const articleIds = String(data.article_id ?? "").split(",").filter(Boolean);
     const articleId = articleIds[0];
-    if (offlineMode) {
+    if (isDisconnected) {
       queueOfflineWrite(`inventaire/${articleId}/mouvements`, "POST", { ...data, article_inventaire_id: articleIds }, "gerer-l-inventaire");
       event.currentTarget.reset();
       return;
@@ -576,7 +623,7 @@ export default function Home() {
     if (!can("gerer-les-types-d-activites")) { showToast(t("permissionDenied")); return; }
     const data = Object.fromEntries(new FormData(event.currentTarget));
     const payload = { ...data, a_versement_recurrent: data.a_versement_recurrent === "on", actif: true, schema_champs: parseSchema(String(data.schema_champs ?? "")) };
-    if (offlineMode) {
+    if (isDisconnected) {
       queueOfflineWrite("types-activites", "POST", payload, "gerer-les-types-d-activites");
       event.currentTarget.reset(); return;
     }
@@ -589,7 +636,7 @@ export default function Home() {
   async function submitUtilisateur(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (userSubmitting) return;
-    if (offlineMode) {
+    if (isDisconnected) {
       await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
       return;
     }
@@ -634,7 +681,7 @@ export default function Home() {
   }
 
   async function changerStatutUtilisateur(utilisateur: User) {
-    if (offlineMode) {
+    if (isDisconnected) {
       await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
       return;
     }
@@ -679,7 +726,7 @@ export default function Home() {
   }
 
   async function supprimerUtilisateur(utilisateur: User) {
-    if (offlineMode) {
+    if (isDisconnected) {
       await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
       return;
     }
@@ -727,13 +774,13 @@ export default function Home() {
 
   async function filtrerRapport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (offlineMode) { showToast(t("reportOnlineOnly")); return; }
+    if (isDisconnected) { showToast(t("reportOnlineOnly")); return; }
     const query = new URLSearchParams(Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>).toString();
     setRapport((await api<{ donnees: Rapport }>(`rapports/bilan?${query}`)).donnees);
   }
 
   async function figerRapport() {
-    if (offlineMode || !can("figer-les-rapports")) { showToast(offlineMode ? t("reportOnlineOnly") : t("permissionDenied")); return; }
+    if (isDisconnected || !can("figer-les-rapports")) { showToast(isDisconnected ? t("reportOnlineOnly") : t("permissionDenied")); return; }
     const query = rapport?.periode ? new URLSearchParams(rapport.periode).toString() : "";
     await api("rapports/figer" + (query ? `?${query}` : ""), { method: "POST", body: "{}" });
     showToast(t("reportArchived"));
@@ -778,7 +825,7 @@ export default function Home() {
   }
 
   async function validerTransaction(id: number, statut: "valide" | "rejete") {
-    if (offlineMode) {
+    if (isDisconnected) {
       setError(t("transactionValidationOnlineOnly"));
       return;
     }
@@ -1049,20 +1096,30 @@ export default function Home() {
               </button>
               <button className="icon-button" type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); }} title="Plein écran">▦</button>
               <button
-                className={`icon-button ${offlineMode ? "active" : ""}`}
+                className={`icon-button connection-status${isDisconnected ? " connection-offline" : " connection-online"}`}
                 type="button"
                 onClick={() => void toggleOfflineMode()}
-                title={offlineMode ? t("switchInline") : t("switchOffline")}
-                aria-label={offlineMode ? t("switchInline") : t("switchOffline")}
-                aria-pressed={offlineMode}
+                title={isDisconnected ? t("connectionOffline") : t("connectionOnline")}
+                aria-label={isDisconnected ? t("connectionOffline") : t("connectionOnline")}
+                aria-pressed={isDisconnected}
               >
-                {offlineMode ? "↯" : "⇄"}
+                {isDisconnected ? "↯" : "⇄"}
               </button>
               <button className="icon-button" type="button" disabled={!offlineQueue.length} title={`${t("pendingOperations")}: ${offlineQueue.length}`} aria-label={`${t("pendingOperations")}: ${offlineQueue.length}`} onClick={async () => {
                 if (!user) return;
                 const conflict = offlineQueue.find((item) => item.status === "conflict");
                 if (conflict) { await reviewOfflineConflict(conflict); return; }
-                if (offlineMode) { setOfflineMode(false); return; }
+                if (offlineMode) { void toggleOfflineMode(); return; }
+                if (!connectionAvailable) {
+                  const conflict = offlineQueue.find((item) => item.status === "conflict");
+                  if (conflict) { await reviewOfflineConflict(conflict); return; }
+                  const result = await flushOfflineQueue(user.id, api, can);
+                  setOfflineQueue(result.queue);
+                  const nextConflict = result.queue.find((item) => item.status === "conflict");
+                  if (nextConflict) await reviewOfflineConflict(nextConflict);
+                  else if (result.interrupted) showToast(result.interrupted);
+                  return;
+                }
                 const result = await flushOfflineQueue(user.id, api, can);
                 setOfflineQueue(result.queue);
                 if (result.interrupted) showToast(result.interrupted);
@@ -1225,7 +1282,7 @@ export default function Home() {
             <Table loading={loading} heads={["Date", t("activities"), "Montant", t("actions")]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", money(trx.montant), can("gerer-les-transactions") ? <ActionGroup key={`manage-${trx.id}`}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingTransaction(trx)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("transactions", trx.id)} /></ActionGroup> : "-"])} />
             <Table
                   loading={loading}
-                  heads={["Date", t("activities"), "Catégorie", "Montant", "Statut", "Actions"]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", trx.categorie?.nom ?? "-", money(trx.montant), pill(trx.statut_validation ?? "valide", t(trx.statut_validation ?? "valide")), trx.statut_validation === "en_attente" ? (can("valider-des-transactions") && !offlineMode ? <ActionGroup key={trx.id}><button onClick={() => void validerTransaction(trx.id, "valide")}>Valider</button><button onClick={() => void validerTransaction(trx.id, "rejete")}>Rejeter</button></ActionGroup> : pill("en_attente", t("en_attente"))) : trx.mode_paiement])} />
+                  heads={["Date", t("activities"), "Catégorie", "Montant", "Statut", "Actions"]} rows={transactions.map((trx) => [date(trx.date_transaction), trx.activite?.nom ?? "-", trx.categorie?.nom ?? "-", money(trx.montant), pill(trx.statut_validation ?? "valide", t(trx.statut_validation ?? "valide")), trx.statut_validation === "en_attente" ? (can("valider-des-transactions") && !isDisconnected ? <ActionGroup key={trx.id}><button onClick={() => void validerTransaction(trx.id, "valide")}>Valider</button><button onClick={() => void validerTransaction(trx.id, "rejete")}>Rejeter</button></ActionGroup> : pill("en_attente", t("en_attente"))) : trx.mode_paiement])} />
           </Panel>
         </Grid>
       </>;
@@ -1270,7 +1327,7 @@ export default function Home() {
 
     if (route === "rapports") {
       return <>
-        <PageTitle title={t("reports")} subtitle={t("reportsSubtitle")} action={can("figer-les-rapports") ? <button className="btn gold" disabled={offlineMode} onClick={() => void figerRapport()}>{t("freeze")}</button> : undefined} />
+        <PageTitle title={t("reports")} subtitle={t("reportsSubtitle")} action={can("figer-les-rapports") ? <button className="btn gold" disabled={isDisconnected} onClick={() => void figerRapport()}>{t("freeze")}</button> : undefined} />
         <form className="filter-row" onSubmit={filtrerRapport}>
           <input name="debut" type="date" defaultValue={rapport?.periode?.debut ?? new Date().toISOString().slice(0, 10)} />
           <input name="fin" type="date" defaultValue={rapport?.periode?.fin ?? new Date().toISOString().slice(0, 10)} />
