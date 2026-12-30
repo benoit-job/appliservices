@@ -27,7 +27,7 @@ import { ChartFiltersBar } from "./src/components/ChartFilters";
 import { ChartGrid } from "./src/components/ChartPanel";
 import { ThemePicker } from "./src/components/ThemePicker";
 import { AppText as Text, AppTextInput as TextInput, DEFAULT_FONT_ID, FONT_STORAGE_KEY, fonts, GlobalTypography, useAppFontFamily, type FontId } from "./src/components/GlobalTypography";
-import { createOperationId, enqueueOperation, flushQueue, getQueue, removeQueuedOperation, updateQueuedOperation, type OfflineOperation } from "./src/storage/offlineQueue";
+import { createOperationId, enqueueOperation, flushQueue, getQueue, removeQueuedOperation, setOfflineQueueOwner, updateQueuedOperation, type OfflineOperation } from "./src/storage/offlineQueue";
 import { ChartFilters, defaultChartFilters, filtersToQuery, Graphique } from "./src/types/charts";
 import { createAppStyles, type AppStyles } from "./createAppStyles";
 import { DEFAULT_THEME_ID, THEME_STORAGE_KEY, getTheme, type ThemeColors, type ThemeId } from "./themes";
@@ -380,6 +380,7 @@ export default function App() {
     if (savedToken) {
       try {
         const me = await api<{ utilisateur: User }>("moi");
+        setOfflineQueueOwner(me.utilisateur.id);
         setUserState(me.utilisateur);
         setPushEnabled(Boolean(await AsyncStorage.getItem(pushTokenStorageKey)));
         await loadData();
@@ -426,6 +427,7 @@ export default function App() {
       const response = await login(email, password);
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
       await setToken(response.jeton);
+      setOfflineQueueOwner(response.utilisateur.id);
       setUserState(response.utilisateur);
       await loadData();
     } catch (error) {
@@ -479,6 +481,7 @@ export default function App() {
       body: JSON.stringify(payload),
     });
     const me = await api<{ utilisateur: User }>("moi");
+    setOfflineQueueOwner(me.utilisateur.id);
     setUserState(me.utilisateur);
     setEditingProfile(false);
   }
@@ -505,6 +508,7 @@ export default function App() {
       headers: { "X-HTTP-Method-Override": "PUT" },
     });
     const me = await api<{ utilisateur: User }>("moi");
+    setOfflineQueueOwner(me.utilisateur.id);
     setUserState(me.utilisateur);
     setEditingPlatform(false);
   }
@@ -600,8 +604,9 @@ export default function App() {
 
     const editingId = editingTransactionId;
     const operationId = resolvingOperationId ?? createOperationId();
-    if (offlineMode && !editingId) {
-      await enqueueOperation({ id: operationId, path: "transactions", method: "POST", payload, status: "pending", lastError: undefined });
+    if (offlineMode) {
+      if (editingId && receipt) payload._method = "PUT";
+      await enqueueOperation({ id: operationId, path: editingId ? `transactions/${editingId}` : "transactions", method: editingId && !receipt ? "PUT" : "POST", payload, status: "pending", lastError: undefined });
       setOfflineCount((await getQueue()).length);
       setResolvingOperationId(null);
       setMontant("");
@@ -610,8 +615,6 @@ export default function App() {
       Alert.alert(t("offline"), t("operationQueued"));
       return;
     }
-    if (offlineMode && editingId) { Alert.alert(t("offline"), t("recordsOnlineOnly")); return; }
-
     setRecordSaving(true);
     try {
       if (editingId && receipt) payload._method = "PUT";
@@ -673,9 +676,17 @@ export default function App() {
   async function submitActiviteMobile() {
     if (recordSaving) return;
     if (!can("gerer-les-activites")) { Alert.alert(t("permissionDenied")); return; }
-    if (offlineMode) { Alert.alert(t("offline"), t("recordsOnlineOnly")); return; }
     if (!activiteDraft.type_activite_id || !activiteDraft.code || !activiteDraft.nom) {
       Alert.alert("Information manquante", "Renseignez le type, le code et le nom.");
+      return;
+    }
+
+    const payload = { ...activiteDraft, gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id || null, attributs: parseJsonObject(activiteDraft.attributs) };
+    if (offlineMode) {
+      await enqueueOperation({ path: editingActivityId ? `activites/${editingActivityId}` : "activites", method: editingActivityId ? "PUT" : "POST", payload });
+      setOfflineCount((await getQueue()).length);
+      showToast(t("operationQueued"));
+      setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" });
       return;
     }
 
@@ -683,11 +694,7 @@ export default function App() {
     try {
     await api(editingActivityId ? `activites/${editingActivityId}` : "activites", {
       method: editingActivityId ? "PUT" : "POST",
-      body: JSON.stringify({
-        ...activiteDraft,
-        gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id || null,
-        attributs: parseJsonObject(activiteDraft.attributs),
-      }),
+      body: JSON.stringify(payload),
     });
     setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" });
     setEditingActivityId(null);
@@ -701,15 +708,23 @@ export default function App() {
   async function submitArticleMobile() {
     if (recordSaving) return;
     if (!can("gerer-l-inventaire")) { Alert.alert(t("permissionDenied")); return; }
-    if (offlineMode) { Alert.alert(t("offline"), t("recordsOnlineOnly")); return; }
     if (!articleDraft.activite_id || !articleDraft.nom) {
       Alert.alert("Information manquante", "Renseignez l'activite et le nom de l'article.");
       return;
     }
 
+    const payload = { ...articleDraft, attributs: articles.find((item) => item.id === editingArticleId)?.attributs ?? {} };
+    if (offlineMode) {
+      await enqueueOperation({ path: editingArticleId ? `inventaire/${editingArticleId}` : "inventaire", method: editingArticleId ? "PUT" : "POST", payload });
+      setOfflineCount((await getQueue()).length);
+      showToast(t("operationQueued"));
+      setArticleDraft({ activite_id: "", nom: "", type_article: "bien_durable", quantite: "1", unite: "unite", valeur_unitaire: "0", seuil_alerte: "" });
+      return;
+    }
+
     setRecordSaving(true);
     try {
-    await api(editingArticleId ? `inventaire/${editingArticleId}` : "inventaire", { method: editingArticleId ? "PUT" : "POST", body: JSON.stringify({ ...articleDraft, attributs: articles.find((item) => item.id === editingArticleId)?.attributs ?? {} }) });
+    await api(editingArticleId ? `inventaire/${editingArticleId}` : "inventaire", { method: editingArticleId ? "PUT" : "POST", body: JSON.stringify(payload) });
     setArticleDraft({ activite_id: "", nom: "", type_article: "bien_durable", quantite: "1", unite: "unite", valeur_unitaire: "0", seuil_alerte: "" });
     setEditingArticleId(null);
     showToast(t(editingArticleId ? "articleUpdated" : "articleCreated"));
@@ -719,12 +734,22 @@ export default function App() {
   }
 
   function confirmerSuppression(type: "activites" | "transactions" | "inventaire", id: number) {
-    if (offlineMode || deletingRecordId !== null) return;
+    if (deletingRecordId !== null) return;
     Alert.alert(t("deleteRecordTitle"), t("deleteRecordText"), [
       { text: t("cancel"), style: "cancel" },
       { text: t("delete"), style: "destructive", onPress: () => { void (async () => {
         setDeletingRecordId(id);
-        try { await api(`${type}/${id}`, { method: "DELETE" }); await openRoute(route); showToast(t("recordDeleted")); }
+        try {
+          if (offlineMode) {
+            await enqueueOperation({ path: `${type}/${id}`, method: "DELETE", payload: null });
+            setOfflineCount((await getQueue()).length);
+            showToast(t("operationQueued"));
+          } else {
+            await api(`${type}/${id}`, { method: "DELETE" });
+            await openRoute(route);
+            showToast(t("recordDeleted"));
+          }
+        }
         catch (error) { Alert.alert(t("deleteError"), error instanceof Error ? error.message : "Erreur API"); }
         finally { setDeletingRecordId(null); }
       })(); } },
@@ -748,6 +773,7 @@ export default function App() {
   }
 
   async function submitMouvementMobile() {
+    if (!can("gerer-l-inventaire")) { Alert.alert(t("permissionDenied")); return; }
     const selectedArticleIds = mouvementDraft.article_id.split(",").filter(Boolean);
     if (!selectedArticleIds.length || !mouvementDraft.quantite || !mouvementDraft.motif) {
       Alert.alert("Information manquante", "Selectionnez l'article, la quantite et le motif.");
@@ -755,6 +781,13 @@ export default function App() {
     }
 
     const { article_id, ...payload } = mouvementDraft;
+    if (offlineMode) {
+      await enqueueOperation({ path: `inventaire/${selectedArticleIds[0]}/mouvements`, method: "POST", payload: { ...payload, article_inventaire_id: selectedArticleIds } });
+      setOfflineCount((await getQueue()).length);
+      setMouvementDraft({ article_id: "", type_mouvement: "entree", quantite: "", motif: "", date_mouvement: today() });
+      showToast(t("operationQueued"));
+      return;
+    }
     await api(`inventaire/${selectedArticleIds[0]}/mouvements`, { method: "POST", body: JSON.stringify({ ...payload, article_inventaire_id: selectedArticleIds }) });
     setMouvementDraft({ article_id: "", type_mouvement: "entree", quantite: "", motif: "", date_mouvement: today() });
     await openRoute("inventaire");
@@ -803,20 +836,21 @@ export default function App() {
   }
 
   async function submitTypeActiviteMobile() {
+    if (!can("gerer-les-types-d-activites")) { Alert.alert(t("permissionDenied")); return; }
     if (!typeDraft.nom) {
       Alert.alert("Information manquante", "Renseignez le nom du type.");
       return;
     }
 
-    await api("types-activites", {
-      method: "POST",
-      body: JSON.stringify({
-        ...typeDraft,
-        slug: typeDraft.slug || undefined,
-        actif: true,
-        schema_champs: parseSchema(typeDraft.schema_champs),
-      }),
-    });
+    const payload = { ...typeDraft, slug: typeDraft.slug || undefined, actif: true, schema_champs: parseSchema(typeDraft.schema_champs) };
+    if (offlineMode) {
+      await enqueueOperation({ path: "types-activites", method: "POST", payload });
+      setOfflineCount((await getQueue()).length);
+      setTypeDraft({ nom: "", slug: "", frequence_versement: "aucun", a_versement_recurrent: false, icone: "", couleur: "", schema_champs: "" });
+      showToast(t("operationQueued"));
+      return;
+    }
+    await api("types-activites", { method: "POST", body: JSON.stringify(payload) });
     setTypeDraft({ nom: "", slug: "", frequence_versement: "aucun", a_versement_recurrent: false, icone: "", couleur: "", schema_champs: "" });
     await loadData();
     await openRoute("types-activites");
@@ -1071,7 +1105,7 @@ export default function App() {
       t("syncConflictTitle"),
       `${operation.path} · ${operation.createdAt}\n${operation.lastError ?? t("syncError")}`,
       [
-        {
+        ...(operation.path === "transactions" && operation.method === "POST" ? [{
           text: t("edit"),
           onPress: () => {
             const payload = (operation.payload ?? {}) as Record<string, unknown>;
@@ -1094,7 +1128,7 @@ export default function App() {
             setRoute(field("type") === "decaissement" ? "depenses" : "versements");
             setMenuOpen(false);
           },
-        },
+        }] : []),
         {
           text: t("retrySync"),
           onPress: () => {
@@ -1176,6 +1210,7 @@ export default function App() {
       setPushEnabled(false);
     }
     await clearToken();
+    setOfflineQueueOwner(null);
     setUserState(null);
     setRoute("tableau-bord");
     setMenuOpen(false);
@@ -1613,7 +1648,7 @@ export default function App() {
             <Field label={t("startDate")} value={activiteDraft.date_demarrage} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, date_demarrage: value }))} placeholder="YYYY-MM-DD" />
             <ChoiceGroup label={t("status")} items={statusOptions} selected={activiteDraft.statut} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, statut: value }))} />
             <Field label={t("jsonAttributes")} value={activiteDraft.attributs} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, attributs: value }))} placeholder='{"plaque":"1234CI"}' multiline />
-            <Pressable disabled={recordSaving || offlineMode} style={[styles.primary, (recordSaving || offlineMode) && { opacity: 0.65 }]} onPress={() => void submitActiviteMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingActivityId ? t("saveChanges") : t("save")}</Text>}</Pressable>
+            <Pressable disabled={recordSaving} style={[styles.primary, recordSaving && { opacity: 0.65 }]} onPress={() => void submitActiviteMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingActivityId ? t("saveChanges") : t("save")}</Text>}</Pressable>
             {editingActivityId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingActivityId(null); setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
           </FormCard>
           <DataTable
@@ -1627,7 +1662,7 @@ export default function App() {
               item.type_activite?.nom ?? t("typeFallback"),
               item.gerant?.nom ?? t("noManager"),
               <Pill key="pill" value={t(item.statut)} />,
-              can("gerer-les-activites") && !offlineMode ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierActivite(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("activites", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
+              can("gerer-les-activites") ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierActivite(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("activites", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
             ])}
           />
         </>
@@ -1651,7 +1686,7 @@ export default function App() {
               <Pill key="pill" value={t(item.statut)} />
             ])}
           />
-          <DataTable loading={refreshing} title={t("history")} empty={t("noInstallments")} heads={[t("date"), t("activity"), t("category"), t("amount"), t("actions")]} rows={transactions.map((item) => [date(item.date_transaction), item.activite?.nom ?? "-", item.categorie?.nom ?? "-", money(item.montant), can("gerer-les-transactions") && !offlineMode ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"])} />
+          <DataTable loading={refreshing} title={t("history")} empty={t("noInstallments")} heads={[t("date"), t("activity"), t("category"), t("amount"), t("actions")]} rows={transactions.map((item) => [date(item.date_transaction), item.activite?.nom ?? "-", item.categorie?.nom ?? "-", money(item.montant), can("gerer-les-transactions") ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"])} />
         </>
       );
     }
@@ -1674,7 +1709,7 @@ export default function App() {
               money(item.montant),
               <View key="acts" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
                 {item.statut_validation === "en_attente" && can("valider-des-transactions") && !offlineMode ? <><ActionIconButton icon="check" label={t("validate")} onPress={() => void validerTransactionMobile(item.id, "valide")} /><ActionIconButton icon="close" label={t("reject")} danger onPress={() => void validerTransactionMobile(item.id, "rejete")} /></> : <TransactionStatusPill status={item.statut_validation ?? "valide"} />}
-                {can("gerer-les-transactions") && !offlineMode && <><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} /></>}
+                {can("gerer-les-transactions") && <><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierTransaction(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("transactions", item.id)} /></>}
                 {deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}
               </View>
             ])}
@@ -1695,7 +1730,7 @@ export default function App() {
             <Field label={t("unit")} value={articleDraft.unite} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, unite: value }))} />
             <Field label={t("unitValue")} value={articleDraft.valeur_unitaire} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, valeur_unitaire: value }))} keyboardType="numeric" />
             <Field label={t("alertThreshold")} value={articleDraft.seuil_alerte} onChangeText={(value) => setArticleDraft((draft) => ({ ...draft, seuil_alerte: value }))} keyboardType="numeric" />
-            <Pressable disabled={recordSaving || offlineMode} style={[styles.primary, (recordSaving || offlineMode) && { opacity: 0.65 }]} onPress={() => void submitArticleMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingArticleId ? t("saveChanges") : t("save")}</Text>}</Pressable>
+            <Pressable disabled={recordSaving} style={[styles.primary, recordSaving && { opacity: 0.65 }]} onPress={() => void submitArticleMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingArticleId ? t("saveChanges") : t("save")}</Text>}</Pressable>
             {editingArticleId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingArticleId(null); setArticleDraft({ activite_id: "", nom: "", type_article: "bien_durable", quantite: "1", unite: "unite", valeur_unitaire: "0", seuil_alerte: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
           </FormCard>
           <FormCard title={t("stockMovement")}>
@@ -1717,7 +1752,7 @@ export default function App() {
               `${item.quantite} ${item.unite}`,
               money(item.valeur_unitaire),
               money(Number(item.quantite) * Number(item.valeur_unitaire)),
-              can("gerer-l-inventaire") && !offlineMode ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierArticle(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("inventaire", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
+              can("gerer-l-inventaire") ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierArticle(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("inventaire", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
             ])}
           />
         </>
@@ -2204,7 +2239,7 @@ export default function App() {
           </View>
           {transactionReceipt && <Text style={styles.receiptFileName} numberOfLines={1}>{transactionReceipt.name}</Text>}
         </View>
-        <Pressable disabled={recordSaving || (offlineMode && editingTransactionId !== null)} style={[styles.primary, (recordSaving || (offlineMode && editingTransactionId !== null)) && { opacity: 0.65 }]} onPress={() => void submitTransactionRapide(type)}>
+        <Pressable disabled={recordSaving} style={[styles.primary, recordSaving && { opacity: 0.65 }]} onPress={() => void submitTransactionRapide(type)}>
           {recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingTransactionId ? t("saveChanges") : type === "revenu" ? t("saveInstallment") : t("saveExpense")}</Text>}
         </Pressable>
         {editingTransactionId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingTransactionId(null); setTransactionReceipt(null); setTransactionDraft({ activite_id: "", categorie_id: "", echeance_id: "", montant: "", date_transaction: today(), mode_paiement: "especes", note: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}

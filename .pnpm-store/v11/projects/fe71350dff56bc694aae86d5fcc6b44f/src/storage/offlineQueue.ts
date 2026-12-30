@@ -1,6 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const KEY = "koue_manager_offline_queue";
+let activeOwnerId: number | null = null;
+
+export function setOfflineQueueOwner(ownerId: number | null) {
+  activeOwnerId = ownerId;
+}
+
+const storageKey = () => activeOwnerId === null ? KEY : `${KEY}:${activeOwnerId}`;
 
 export type OfflineOperation = {
   id: string;
@@ -41,11 +48,11 @@ function normalizeOperation(value: Partial<OfflineOperation> & Record<string, un
 }
 
 async function saveQueue(queue: OfflineOperation[]) {
-  await AsyncStorage.setItem(KEY, JSON.stringify(queue));
+  await AsyncStorage.setItem(storageKey(), JSON.stringify(queue));
 }
 
 export async function getQueue(): Promise<OfflineOperation[]> {
-  const raw = await AsyncStorage.getItem(KEY);
+  const raw = await AsyncStorage.getItem(storageKey());
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
