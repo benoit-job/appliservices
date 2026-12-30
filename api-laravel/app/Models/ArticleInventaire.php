@@ -36,6 +36,14 @@ class ArticleInventaire extends Model
 
     protected static function booted(): void
     {
+        static::addGlobalScope('plateforme', function (Builder $query): void {
+            $user = auth()->user();
+            if ($user && ! $user->est_compte_entreprise) {
+                $query->whereHas('activite', fn (Builder $activites) => $activites
+                    ->where('plateforme_id', $user->plateforme_id));
+            }
+        });
+
         static::addGlobalScope('gerant-activites-assignees', function (Builder $query) {
             $user = auth()->user();
             if (! $user || $user->role?->slug !== 'gerant') {

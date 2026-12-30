@@ -32,6 +32,8 @@ Route::prefix('v1')->group(function () {
         Route::get('moi', [AuthController::class, 'moi']);
         Route::put('moi', [AuthController::class, 'modifierProfil']);
         Route::post('deconnexion', [AuthController::class, 'deconnexion']);
+        Route::get('synthese-connexion', [\App\Http\Controllers\Api\V1\SyntheseConnexionController::class, 'index'])
+            ->middleware('permission:any|voir-tableau-de-bord|voir-activites|gerer-les-activites|voir-audit|voir-parametres|gerer-les-parametres|voir-plateformes|gerer-les-plateformes');
 
         Route::get('references', [ReferenceController::class, 'index'])
             ->middleware('permission:any|voir-tableau-de-bord|voir-graphiques|voir-activites|gerer-les-activites|voir-transactions|saisir-des-transactions|gerer-les-transactions|valider-des-transactions|voir-echeances|gerer-les-echeances|voir-inventaire|gerer-l-inventaire|voir-rapports|figer-les-rapports|voir-types-activites|gerer-les-types-d-activites|voir-categories-transactions|gerer-les-categories-transactions|voir-utilisateurs|gerer-les-utilisateurs|gerer-les-roles-et-permissions|voir-plateformes|gerer-les-plateformes|voir-notifications|voir-audit|voir-parametres|gerer-les-parametres');

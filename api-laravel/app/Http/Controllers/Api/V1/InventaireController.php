@@ -80,6 +80,9 @@ class InventaireController extends ApiController
             ->whereIn('id', $selectedArticleIds)
             ->whereHas('activite')
             ->get();
+        if ($articles->count() !== count($selectedArticleIds)) {
+            return $this->erreur('Un article sélectionné est introuvable pour ce client.', 403);
+        }
         $mouvements = [];
 
         foreach ($articles as $selectedArticle) {
@@ -117,8 +120,17 @@ class InventaireController extends ApiController
     private function validerArticle(Request $request): array
     {
         $this->normaliserSelectsMultiples($request, ['activite_id', 'type_article']);
+        $user = $request->user();
+        $activiteExiste = Rule::exists('activites', 'id')->where(function ($query) use ($user): void {
+            if ($user && ! $user->est_compte_entreprise) {
+                $query->where('plateforme_id', $user->plateforme_id);
+            }
+            $query->whereNull('deleted_at');
+        });
+
         return $request->validate([
-            'activite_id' => ['required', 'exists:activites,id'],
+            'activite_id' => ['required', $activiteExiste],
+            'select_values.activite_id.*' => [$activiteExiste],
             'nom' => ['required', 'string', 'max:150'],
             'type_article' => ['required', Rule::in(['bien_durable', 'stock_consommable', 'cheptel'])],
             'quantite' => ['required', 'numeric', 'min:0'],

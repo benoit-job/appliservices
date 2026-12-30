@@ -13,6 +13,7 @@ import { flushOfflineQueue, getOfflineQueue, makeOfflineOperation, saveOfflineQu
 
 
 type ApiResponse<T> = T & { statut: "ok" | "erreur"; message?: string };
+type ConnectionSummary = { minutes_since_connection: number; weekly_expenses: number; activities_total: number; connected_users: number; users_total: number; receivedAt: number };
 type Permission = { id: number; nom: string; slug: string; roles?: Role[] };
 type Role = { id: number; nom: string; slug?: string; description?: string; permissions?: Permission[] };
 type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; derniere_connexion?: string; role?: { nom: string; slug?: string; permissions?: Permission[] }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
@@ -86,6 +87,8 @@ export default function Home() {
   const isDisconnected = offlineMode || !connectionAvailable;
   const connectionAvailableRef = useRef(true);
   const [offlineQueue, setOfflineQueue] = useState<WebOfflineOperation[]>([]);
+  const [connectionSummary, setConnectionSummary] = useState<ConnectionSummary | null>(null);
+  const [connectionSummaryClock, setConnectionSummaryClock] = useState(Date.now());
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
@@ -210,6 +213,8 @@ export default function Home() {
           connectionAvailableRef.current = available;
           setConnectionAvailable(available);
           showToast(t(available ? "connectionOnline" : "connectionOffline"));
+          if (available && !offlineMode && user) void chargerBase(true);
+          else if (!available) void runLoader(async () => { await new Promise((resolve) => window.setTimeout(resolve, 400)); });
         }
       } finally {
         checking = false;
@@ -225,7 +230,7 @@ export default function Home() {
       window.removeEventListener("online", updateConnection);
       window.removeEventListener("offline", updateConnection);
     };
-  }, [lang]);
+  }, [lang, token, user?.id, offlineMode]);
 
   useEffect(() => {
     if (token) void chargerBase();
@@ -254,16 +259,40 @@ export default function Home() {
     if (token) void chargerRoute(route);
   }, [route, token]);
 
+  const showConnectionSummary = ["parametres", "tableau-bord", "activites", "audit", "info-plateforme"].includes(route);
+  useEffect(() => {
+    if (!token || !user || !showConnectionSummary) return;
+    const key = `koue_connection_summary:${user.id}`;
+    let active = true;
+    const refreshSummary = async () => {
+      if (isDisconnected) {
+        try {
+          const cached = localStorage.getItem(key);
+          if (cached && active) setConnectionSummary(JSON.parse(cached) as ConnectionSummary);
+        } catch { /* Keep the last in-memory summary when cached data is malformed. */ }
+        return;
+      }
+      try {
+        const response = await api<{ donnees: Omit<ConnectionSummary, "receivedAt"> }>("synthese-connexion");
+        if (!active) return;
+        const summary = { ...response.donnees, receivedAt: Date.now() };
+        setConnectionSummary(summary);
+        localStorage.setItem(key, JSON.stringify(summary));
+      } catch { /* The bar keeps its last successful snapshot. */ }
+    };
+    void refreshSummary();
+    const poll = window.setInterval(() => { void refreshSummary(); }, 60_000);
+    const clock = window.setInterval(() => setConnectionSummaryClock(Date.now()), 60_000);
+    return () => { active = false; window.clearInterval(poll); window.clearInterval(clock); };
+  }, [token, user?.id, route, isDisconnected, lang]);
+
   async function runLoader(work: () => Promise<void>) {
     setLoading(true);
     setProgress(0);
     const timer = window.setInterval(() => setProgress((value) => Math.min(94, value + Math.ceil(Math.random() * 9))), 70);
     try {
-      /* Ralentissement artificiel (1.5s) pour voir le skeleton */
-      await new Promise((resolve) => setTimeout(resolve, 1500));
       await work();
       setProgress(100);
-      await new Promise((resolve) => setTimeout(resolve, 220));
     } finally {
       window.clearInterval(timer);
       setLoading(false);
@@ -273,26 +302,30 @@ export default function Home() {
   async function toggleOfflineMode() {
     if (!offlineMode) {
       setOfflineMode(true);
+      await runLoader(async () => { await new Promise((resolve) => window.setTimeout(resolve, 400)); });
       showToast(t("connectionOffline"));
       return;
     }
     setOfflineMode(false);
     if (connectionAvailable && user) {
-      const result = await flushOfflineQueue(user.id, api, can);
-      setOfflineQueue(result.queue);
-      if (result.interrupted) showToast(result.interrupted);
-      const conflict = result.queue.find((item) => item.status === "conflict");
-      if (conflict) await reviewOfflineConflict(conflict);
+      await chargerBase(true);
       showToast(t("connectionOnline"));
-    } else showToast(t("connectionOffline"));
+    } else {
+      await runLoader(async () => { await new Promise((resolve) => window.setTimeout(resolve, 400)); });
+      showToast(t("connectionOffline"));
+    }
   }
 
-  function queueOfflineWrite(path: string, method: WebOfflineOperation["method"], payload: unknown, permission: string) {
+  function queueOfflineWrite(path: string, method: WebOfflineOperation["method"], payload: unknown, permission?: string) {
     if (!user) return;
     const next = [...getOfflineQueue(user.id), makeOfflineOperation(path, method, payload, permission)];
     saveOfflineQueue(user.id, next);
     setOfflineQueue(next);
     showToast(t("operationQueued"));
+  }
+
+  function isNetworkFailure(error: unknown) {
+    return error instanceof TypeError;
   }
 
   async function reviewOfflineConflict(operation: WebOfflineOperation) {
@@ -322,8 +355,15 @@ export default function Home() {
     }
   }
 
-  async function chargerBase() {
+  async function chargerBase(forceOnline = false) {
     await runLoader(async () => {
+      if (user && (forceOnline || (connectionAvailable && !offlineMode))) {
+        const result = await flushOfflineQueue(user.id, api, can);
+        setOfflineQueue(result.queue);
+        if (result.interrupted) showToast(result.interrupted);
+        const conflict = result.queue.find((item) => item.status === "conflict");
+        if (conflict) await reviewOfflineConflict(conflict);
+      }
       const me = await api<{ utilisateur: User }>("moi");
       setUser(me.utilisateur);
       localStorage.setItem("koue_user", JSON.stringify(me.utilisateur));
@@ -426,6 +466,8 @@ export default function Home() {
       await new Promise((resolve) => window.setTimeout(resolve, Math.max(0, 4000 - (Date.now() - startedAt))));
       localStorage.setItem("koue_token", json.jeton);
       localStorage.setItem("koue_user", JSON.stringify(json.utilisateur));
+      setArticles([]);
+      setDashboard({});
       setToken(json.jeton);
       setUser(json.utilisateur);
       setOfflineQueue(getOfflineQueue(json.utilisateur.id));
@@ -450,6 +492,8 @@ export default function Home() {
       localStorage.removeItem("koue_user");
       setToken(null);
       setUser(null);
+      setArticles([]);
+      setDashboard({});
       setRoute("tableau-bord");
       setMobileMenuOpen(false);
       setSidebarCollapsed(false);
@@ -485,6 +529,12 @@ export default function Home() {
       telephone: profileForm.telephone,
     };
 
+    if (isDisconnected) {
+      queueOfflineWrite("moi", "PUT", payload);
+      setEditingProfile(false);
+      return;
+    }
+
     await api("moi", { method: "PUT", body: JSON.stringify({ nom: profileForm.nom, email: profileForm.email, telephone: profileForm.telephone }) });
     const response = await api<{ utilisateur: User }>("moi");
     localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
@@ -507,6 +557,11 @@ export default function Home() {
     payload.append("statut", user.plateforme.statut ?? "actif");
     payload.append("limite_utilisateurs", String(user.plateforme.limite_utilisateurs ?? 10));
     payload.append("limite_activites", String(user.plateforme.limite_activites ?? 25));
+    if (isDisconnected) {
+      queueOfflineWrite(`plateformes/${user.plateforme.id}`, "PUT", Object.fromEntries(payload.entries()), "gerer-les-plateformes");
+      setEditingPlatform(false);
+      return;
+    }
     try {
       await api(`plateformes/${user.plateforme.id}`, { method: "POST", body: payload, headers: { "X-HTTP-Method-Override": "PUT" } });
       const response = await api<{ utilisateur: User }>("moi");
@@ -515,6 +570,7 @@ export default function Home() {
       setEditingPlatform(false);
       showToast(t("platformSaved"));
     } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(`plateformes/${user.plateforme.id}`, "PUT", Object.fromEntries(payload.entries()), "gerer-les-plateformes"); setEditingPlatform(false); return; }
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
     } finally { setPlatformSaving(false); }
   }
@@ -522,12 +578,16 @@ export default function Home() {
   async function uploadPlatformLogo(file: File) {
     if (!can("gerer-les-plateformes")) { showToast(t("permissionDenied")); return; }
     if (!user?.plateforme?.id) return;
-    if (isDisconnected) { showToast(t("recordsOnlineOnly")); return; }
     const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
     const allowedExtensions = ["jpg", "jpeg", "png", "webp", "heic", "heif", "avif"];
     const allowedMime = /^image\/(jpeg|png|webp|heic|heif|avif)(-sequence)?$/i.test(file.type);
     if ((!allowedMime && !allowedExtensions.includes(extension)) || file.size > 8 * 1024 * 1024) {
       await Swal.fire({ title: t("platformLogo"), text: t("dropLogo"), icon: "warning", width: 360, background: "var(--surface)", color: "var(--text)" });
+      return;
+    }
+    if (isDisconnected) {
+      queueOfflineWrite(`plateformes/${user.plateforme.id}/logo`, "POST", { __fileUpload: { field: "image", dataUrl: await fileToDataUrl(file), name: file.name, type: file.type || `image/${extension === "jpg" ? "jpeg" : extension}` } }, "gerer-les-plateformes");
+      setPlatformImagePreview(URL.createObjectURL(file));
       return;
     }
     const previewUrl = URL.createObjectURL(file);
@@ -542,6 +602,10 @@ export default function Home() {
       setPlatformImagePreview(response.utilisateur.plateforme?.image_url ?? null);
       showToast(t("logoSaved"));
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        queueOfflineWrite(`plateformes/${user.plateforme.id}/logo`, "POST", { __fileUpload: { field: "image", dataUrl: await fileToDataUrl(file), name: file.name, type: file.type || `image/${extension === "jpg" ? "jpeg" : extension}` } }, "gerer-les-plateformes");
+        return;
+      }
       URL.revokeObjectURL(previewUrl);
       setPlatformImagePreview(user.plateforme.image_url ?? null);
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
@@ -550,9 +614,14 @@ export default function Home() {
 
   async function removePlatformLogo() {
     if (!can("gerer-les-plateformes")) { showToast(t("permissionDenied")); return; }
-    if (!user?.plateforme?.id || isDisconnected) { showToast(t(isDisconnected ? "recordsOnlineOnly" : "permissionDenied")); return; }
+    if (!user?.plateforme?.id) { showToast(t("permissionDenied")); return; }
     const confirmation = await Swal.fire({ title: t("removeLogoTitle"), text: t("removeLogoText"), icon: "warning", showCancelButton: true, confirmButtonText: t("delete"), cancelButtonText: t("cancel"), confirmButtonColor: "var(--red)", background: "var(--surface)", color: "var(--text)", width: 360 });
     if (!confirmation.isConfirmed) return;
+    if (isDisconnected) {
+      queueOfflineWrite(`plateformes/${user.plateforme.id}/logo`, "DELETE", null, "gerer-les-plateformes");
+      setPlatformImagePreview(null);
+      return;
+    }
     setPlatformLogoSaving(true);
     try {
       await api(`plateformes/${user.plateforme.id}/logo`, { method: "DELETE" });
@@ -562,6 +631,7 @@ export default function Home() {
       setPlatformImagePreview(null);
       showToast(t("logoRemoved"));
     } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(`plateformes/${user.plateforme.id}/logo`, "DELETE", null, "gerer-les-plateformes"); setPlatformImagePreview(null); return; }
       await Swal.fire({ title: t("deleteError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
     } finally { setPlatformLogoSaving(false); }
   }
@@ -606,7 +676,10 @@ export default function Home() {
       form.reset(); setEditingActivity(null);
       await chargerRoute("activites");
       showToast(t(editing ? "activityUpdated" : "activityCreated"));
-    } catch (err) { await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(editing ? `activites/${editing.id}` : "activites", editing ? "PUT" : "POST", payload, "gerer-les-activites"); form.reset(); setEditingActivity(null); return; }
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 });
+    }
     finally { setRecordSubmitting(false); }
   }
 
@@ -639,7 +712,15 @@ export default function Home() {
       form.reset(); setEditingTransaction(null);
       await chargerRoute(type === "revenu" ? "versements" : "depenses");
       showToast(t(editing ? "transactionUpdated" : "transactionCreated"));
-    } catch (err) { await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        const queuedPayload: Record<string, unknown> = Object.fromEntries(data.entries());
+        if (file instanceof File && file.size > 0) queuedPayload.justificatif = { dataUrl: await fileToDataUrl(file), name: file.name, type: file.type || "application/octet-stream" };
+        queueOfflineWrite(editing ? `transactions/${editing.id}` : "transactions", editing ? "PUT" : "POST", queuedPayload, editing ? "gerer-les-transactions" : "saisir-des-transactions");
+        form.reset(); setEditingTransaction(null); return;
+      }
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 });
+    }
     finally { setRecordSubmitting(false); }
   }
 
@@ -661,7 +742,10 @@ export default function Home() {
       form.reset(); setEditingArticle(null);
       await chargerRoute("inventaire");
       showToast(t(editing ? "articleUpdated" : "articleCreated"));
-    } catch (err) { await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(editing ? `inventaire/${editing.id}` : "inventaire", editing ? "PUT" : "POST", payload, "gerer-l-inventaire"); form.reset(); setEditingArticle(null); return; }
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 });
+    }
     finally { setRecordSubmitting(false); }
   }
 
@@ -681,7 +765,10 @@ export default function Home() {
       await api(`${kind}/${id}`, { method: "DELETE" });
       await chargerRoute(route);
       showToast(t("recordDeleted"));
-    } catch (err) { await Swal.fire({ title: t("deleteError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); }
+    } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(`${kind}/${id}`, "DELETE", null, permission); return; }
+      await Swal.fire({ title: t("deleteError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 });
+    }
     finally { setDeletingRecord(null); }
   }
 
@@ -696,7 +783,12 @@ export default function Home() {
       event.currentTarget.reset();
       return;
     }
-    await api(`inventaire/${articleId}/mouvements`, { method: "POST", body: JSON.stringify({ ...data, article_inventaire_id: articleIds }) });
+    try {
+      await api(`inventaire/${articleId}/mouvements`, { method: "POST", body: JSON.stringify({ ...data, article_inventaire_id: articleIds }) });
+    } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(`inventaire/${articleId}/mouvements`, "POST", { ...data, article_inventaire_id: articleIds }, "gerer-l-inventaire"); event.currentTarget.reset(); return; }
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); return;
+    }
     event.currentTarget.reset();
     await chargerRoute("inventaire");
   }
@@ -710,7 +802,11 @@ export default function Home() {
       queueOfflineWrite("types-activites", "POST", payload, "gerer-les-types-d-activites");
       event.currentTarget.reset(); return;
     }
-    await api("types-activites", { method: "POST", body: JSON.stringify(payload) });
+    try { await api("types-activites", { method: "POST", body: JSON.stringify(payload) }); }
+    catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite("types-activites", "POST", payload, "gerer-les-types-d-activites"); event.currentTarget.reset(); return; }
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); return;
+    }
     event.currentTarget.reset();
     await chargerBase();
     await chargerRoute("types-activites");
@@ -719,10 +815,6 @@ export default function Home() {
   async function submitUtilisateur(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (userSubmitting) return;
-    if (isDisconnected) {
-      await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
-      return;
-    }
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
     const roleId = String(data.role_id ?? "").trim();
@@ -746,6 +838,12 @@ export default function Home() {
     try {
       const isEditing = Boolean(editingUser);
       const payload = { ...data, role_id: Number(roleId), nom, email, mot_de_passe: password || null, select_values: editingUser?.select_values ?? undefined };
+      if (isDisconnected) {
+        queueOfflineWrite(isEditing ? `utilisateurs/${editingUser!.id}` : "utilisateurs", isEditing ? "PUT" : "POST", payload, "gerer-les-utilisateurs");
+        form.reset();
+        setEditingUser(null);
+        return;
+      }
       await api(isEditing ? `utilisateurs/${editingUser!.id}` : "utilisateurs", {
         method: isEditing ? "PUT" : "POST",
         body: JSON.stringify(payload),
@@ -757,6 +855,11 @@ export default function Home() {
       showToast(isEditing ? t("userUpdated") : t("userSaved"));
     } catch (err) {
       const message = err instanceof Error ? err.message : "Impossible d’enregistrer l’utilisateur.";
+      if (isNetworkFailure(err)) {
+        const isEditing = Boolean(editingUser);
+        queueOfflineWrite(isEditing ? `utilisateurs/${editingUser!.id}` : "utilisateurs", isEditing ? "PUT" : "POST", { ...data, role_id: Number(roleId), nom, email, mot_de_passe: password || null, select_values: editingUser?.select_values ?? undefined }, "gerer-les-utilisateurs");
+        form.reset(); setEditingUser(null); return;
+      }
       await Swal.fire({ title: "Enregistrement impossible", text: formatUserSaveError(message, t), icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
     } finally {
       setUserSubmitting(false);
@@ -764,10 +867,6 @@ export default function Home() {
   }
 
   async function changerStatutUtilisateur(utilisateur: User) {
-    if (isDisconnected) {
-      await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
-      return;
-    }
     const actif = utilisateur.statut === "actif";
     const statut = actif ? "desactive" : "actif";
     const action = actif ? t("userDisable") : t("userEnable");
@@ -786,33 +885,32 @@ export default function Home() {
       customClass: { popup: "user-confirm-swal" },
     });
     if (!confirmation.isConfirmed) return;
+    const payload = {
+      role_id: utilisateur.role_id ?? null,
+      nom: utilisateur.nom,
+      email: utilisateur.email,
+      mot_de_passe: null,
+      telephone: utilisateur.telephone ?? "",
+      statut,
+      select_values: utilisateur.select_values ?? undefined,
+    };
+    if (isDisconnected) {
+      queueOfflineWrite(`utilisateurs/${utilisateur.id}`, "PUT", payload, "gerer-les-utilisateurs");
+      return;
+    }
 
     try {
-      await api(`utilisateurs/${utilisateur.id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          role_id: utilisateur.role_id ?? null,
-          nom: utilisateur.nom,
-          email: utilisateur.email,
-          mot_de_passe: null,
-          telephone: utilisateur.telephone ?? "",
-          statut,
-          select_values: utilisateur.select_values ?? undefined,
-        }),
-      });
+      await api(`utilisateurs/${utilisateur.id}`, { method: "PUT", body: JSON.stringify(payload) });
       await chargerBase();
       await chargerRoute("utilisateurs");
       showToast(t("userStatusText").replace("{{name}}", utilisateur.nom).replace("{{status}}", actif ? t("userInactive") : t("userActive")));
     } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(`utilisateurs/${utilisateur.id}`, "PUT", payload, "gerer-les-utilisateurs"); return; }
       await Swal.fire({ title: "Changement impossible", text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
     }
   }
 
   async function supprimerUtilisateur(utilisateur: User) {
-    if (isDisconnected) {
-      await Swal.fire({ title: t("offline"), text: t("userOnlineOnly"), icon: "warning" });
-      return;
-    }
     if (utilisateur.id === user?.id) {
       await Swal.fire({ title: "Action impossible", text: t("userDeleteSelf"), icon: "warning", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
       return;
@@ -832,6 +930,10 @@ export default function Home() {
       customClass: { popup: "user-confirm-swal" },
     });
     if (!confirmation.isConfirmed) return;
+    if (isDisconnected) {
+      queueOfflineWrite(`utilisateurs/${utilisateur.id}`, "DELETE", null, "gerer-les-utilisateurs");
+      return;
+    }
 
     try {
       await api(`utilisateurs/${utilisateur.id}`, { method: "DELETE" });
@@ -839,6 +941,7 @@ export default function Home() {
       await chargerRoute("utilisateurs");
       showToast(t("userDeleted"));
     } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(`utilisateurs/${utilisateur.id}`, "DELETE", null, "gerer-les-utilisateurs"); return; }
       await Swal.fire({ title: "Suppression impossible", text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
     }
   }
@@ -853,6 +956,11 @@ export default function Home() {
       valeur: String(data.get(`valeur:${parametre.cle}`) ?? ""),
       description: String(data.get(`description:${parametre.cle}`) ?? ""),
     }));
+    if (isDisconnected) {
+      queueOfflineWrite("parametres", "PUT", { parametres: payload, jours_versement: paymentDayDraft }, "gerer-les-parametres");
+      setParametres((current) => current.map((item) => ({ ...item, valeur: payload.find((value) => value.cle === item.cle)?.valeur ?? item.valeur })));
+      return;
+    }
     setSettingsSaving(true);
     try {
       const response = await api<{ donnees: Parametre[]; activites: ActivityPaymentDays[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload, jours_versement: paymentDayDraft }) });
@@ -861,6 +969,11 @@ export default function Home() {
       setPaymentDayDraft(Object.fromEntries((response.activites ?? []).map((item) => [String(item.id), item.jours_versement ?? []])));
       showToast(t("settingsSaved"));
     } catch (err) {
+      if (isNetworkFailure(err)) {
+        queueOfflineWrite("parametres", "PUT", { parametres: payload, jours_versement: paymentDayDraft }, "gerer-les-parametres");
+        setParametres((current) => current.map((item) => ({ ...item, valeur: payload.find((value) => value.cle === item.cle)?.valeur ?? item.valeur })));
+        return;
+      }
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
     } finally { setSettingsSaving(false); }
   }
@@ -875,7 +988,7 @@ export default function Home() {
   }
 
   async function applyPaymentDaysToSelectedActivities() {
-    if (!selectedPaymentActivityIds.length || applyingPaymentDays || isDisconnected) return;
+    if (!selectedPaymentActivityIds.length || applyingPaymentDays) return;
     setApplyingPaymentDays(true);
     const days = [...selectedPaymentDays];
     setPaymentDayDraft((current) => Object.fromEntries([
@@ -962,12 +1075,18 @@ export default function Home() {
       const isNew = !roleDraft.id;
       const url = isNew ? "roles" : `roles/${roleDraft.id}`;
       const method = isNew ? "POST" : "PUT";
-      
+      if (isDisconnected) {
+        queueOfflineWrite(url, method, roleDraft, "gerer-les-roles-et-permissions");
+        setRoleDraft(null);
+        return;
+      }
+
       await api(url, { method, body: JSON.stringify(roleDraft) });
       setRoleDraft(null);
       await chargerRoute("roles");
       showToast(t(isNew ? "roleCreated" : "roleUpdated"));
     } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(roleDraft.id ? `roles/${roleDraft.id}` : "roles", roleDraft.id ? "PUT" : "POST", roleDraft, "gerer-les-roles-et-permissions"); setRoleDraft(null); return; }
       setError(err instanceof Error ? err.message : "Erreur");
     }
   }
@@ -987,10 +1106,15 @@ export default function Home() {
     
     if (result.isConfirmed) {
       try {
+        if (isDisconnected) {
+          queueOfflineWrite(`roles/${role.id}`, "DELETE", null, "gerer-les-roles-et-permissions");
+          return;
+        }
         await api(`roles/${role.id}`, { method: "DELETE" });
         await chargerRoute("roles");
         showToast(t("roleDeleted"));
       } catch (err) {
+        if (isNetworkFailure(err)) { queueOfflineWrite(`roles/${role.id}`, "DELETE", null, "gerer-les-roles-et-permissions"); return; }
         Swal.fire({
           title: "Erreur",
           text: err instanceof Error ? err.message : "Erreur",
@@ -1009,12 +1133,18 @@ export default function Home() {
       const isNew = !permissionDraft.id;
       const url = isNew ? "permissions" : `permissions/${permissionDraft.id}`;
       const method = isNew ? "POST" : "PUT";
+      if (isDisconnected) {
+        queueOfflineWrite(url, method, permissionDraft, "gerer-les-roles-et-permissions");
+        setPermissionDraft(null);
+        return;
+      }
 
       await api(url, { method, body: JSON.stringify(permissionDraft) });
       setPermissionDraft(null);
       await chargerRoute("permissions");
       showToast(t(isNew ? "permissionCreated" : "permissionUpdated"));
     } catch (err) {
+      if (isNetworkFailure(err)) { queueOfflineWrite(permissionDraft.id ? `permissions/${permissionDraft.id}` : "permissions", permissionDraft.id ? "PUT" : "POST", permissionDraft, "gerer-les-roles-et-permissions"); setPermissionDraft(null); return; }
       setError(err instanceof Error ? err.message : "Erreur");
     }
   }
@@ -1034,10 +1164,15 @@ export default function Home() {
 
     if (result.isConfirmed) {
       try {
+        if (isDisconnected) {
+          queueOfflineWrite(`permissions/${permission.id}`, "DELETE", null, "gerer-les-roles-et-permissions");
+          return;
+        }
         await api(`permissions/${permission.id}`, { method: "DELETE" });
         await chargerRoute("permissions");
         showToast(t("permissionDeleted"));
       } catch (err) {
+        if (isNetworkFailure(err)) { queueOfflineWrite(`permissions/${permission.id}`, "DELETE", null, "gerer-les-roles-et-permissions"); return; }
         Swal.fire({
           title: "Erreur",
           text: err instanceof Error ? err.message : "Erreur",
@@ -1230,20 +1365,10 @@ export default function Home() {
                 if (conflict) { await reviewOfflineConflict(conflict); return; }
                 if (offlineMode) { void toggleOfflineMode(); return; }
                 if (!connectionAvailable) {
-                  const conflict = offlineQueue.find((item) => item.status === "conflict");
-                  if (conflict) { await reviewOfflineConflict(conflict); return; }
-                  const result = await flushOfflineQueue(user.id, api, can);
-                  setOfflineQueue(result.queue);
-                  const nextConflict = result.queue.find((item) => item.status === "conflict");
-                  if (nextConflict) await reviewOfflineConflict(nextConflict);
-                  else if (result.interrupted) showToast(result.interrupted);
+                  showToast(t("connectionOffline"));
                   return;
                 }
-                const result = await flushOfflineQueue(user.id, api, can);
-                setOfflineQueue(result.queue);
-                if (result.interrupted) showToast(result.interrupted);
-                const nextConflict = result.queue.find((item) => item.status === "conflict");
-                if (nextConflict) await reviewOfflineConflict(nextConflict);
+                await chargerBase(true);
               }}>⇧ {offlineQueue.length}</button>
               
               <div ref={notifPopoverRef} style={{ position: "relative" }}>
@@ -1275,6 +1400,15 @@ export default function Home() {
               </div>
             </div>
           </header>
+          {showConnectionSummary && (
+            <div className={`connection-pulse-bar${isDisconnected ? " is-offline" : ""}`} role="status" aria-live="polite">
+              <div className="connection-pulse-live"><span className="connection-pulse-dot" /><strong>Live</strong></div>
+              <div className="connection-pulse-metric"><span aria-hidden="true">◷</span><span>{t("connectedFor")}</span><strong>{connectionSummary ? formatConnectionDuration(connectionSummary.minutes_since_connection + Math.floor(Math.max(0, connectionSummaryClock - connectionSummary.receivedAt) / 60_000), t) : "—"}</strong></div>
+              <div className="connection-pulse-metric"><span aria-hidden="true">₣</span><span>{t("weeklyExpenses")}</span><strong>{connectionSummary ? money(connectionSummary.weekly_expenses) : "—"}</strong></div>
+              <div className="connection-pulse-metric"><span aria-hidden="true">▣</span><span>{t("clientActivities")}</span><strong>{connectionSummary?.activities_total ?? "—"}</strong></div>
+              <div className="connection-pulse-metric"><span aria-hidden="true">♙</span><span>{t("usersOnline")}</span><strong>{connectionSummary ? `${connectionSummary.connected_users} / ${connectionSummary.users_total}` : "—"}</strong></div>
+            </div>
+          )}
           <section className="content">{renderRoute()}</section>
         </section>
       </main>
@@ -1338,7 +1472,7 @@ export default function Home() {
               <input name="montant_versement" type="number" placeholder="Versement attendu" defaultValue={editingActivity?.montant_versement ?? 0} />
               <input name="date_demarrage" type="date" defaultValue={editingActivity?.date_demarrage?.slice(0, 10) ?? new Date().toISOString().slice(0, 10)} />
               <OptionSelect name="statut" label="Statut" defaultValue="actif" items={[{ value: "actif", label: "Actif" }, { value: "en_pause", label: "En pause" }, { value: "cede", label: "Cédé" }, { value: "cloture", label: "Clôturé" }]} loading={loading} />
-              <textarea name="attributs" placeholder='Attributs JSON, ex. {"plaque":"1234CI","marque":"Yamaha"}' />
+              <textarea name="attributs" placeholder='Ecrire un commentaire......' />
               <button className="btn primary" disabled={recordSubmitting}>{recordSubmitting && <span className="user-save-spinner" aria-hidden="true" />}{recordSubmitting ? t("saving") : editingActivity ? t("saveChanges") : t("save")}</button>
             </form>
           </Panel>
@@ -1411,38 +1545,47 @@ export default function Home() {
     }
 
     if (route === "inventaire") {
+      const lowStockCount = articles.filter((article) => article.seuil_alerte !== null && article.seuil_alerte !== undefined && Number(article.quantite) <= Number(article.seuil_alerte)).length;
+      const totalInventoryValue = articles.reduce((total, article) => total + Number(article.quantite) * Number(article.valeur_unitaire), 0);
       return <>
         <PageTitle title={t("inventory")} subtitle={t("inventorySubtitle")} />
-        <Grid>
-          <Panel title={t("newArticle") ?? "Nouvel article"}>
-            <form key={editingArticle?.id ?? "new-article"} className="form compact" onSubmit={submitArticle}>
-              <Table loading={loading} heads={["Article", t("activities"), t("actions")]} rows={articles.map((a) => [a.nom, a.activite?.nom ?? "-", can("gerer-l-inventaire") ? <ActionGroup key={a.id}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingArticle(a)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("inventaire", a.id)} /></ActionGroup> : "-"])} />
-              <Select name="activite_id" label="Activité" items={refs.activites} loading={loading} />
-              <input name="nom" placeholder="Nom" required defaultValue={editingArticle?.nom ?? ""} />
-              <OptionSelect name="type_article" label="Type article" defaultValue={editingArticle?.type_article ?? "bien_durable"} items={[{ value: "bien_durable", label: "Bien durable" }, { value: "stock_consommable", label: "Stock consommable" }, { value: "cheptel", label: "Cheptel" }]} loading={loading} />
-              <input name="quantite" type="number" placeholder="Quantité" defaultValue={1} />
-              <input name="unite" placeholder="Unité" defaultValue="unite" />
-              <input name="valeur_unitaire" type="number" placeholder="Valeur unitaire" defaultValue={editingArticle?.valeur_unitaire ?? 0} />
-              <input name="seuil_alerte" type="number" placeholder="Seuil d’alerte" />
-              <button className="btn primary" disabled={recordSubmitting}>{recordSubmitting && <span className="user-save-spinner" />}{recordSubmitting ? t("saving") : editingArticle ? t("saveChanges") : t("save")}</button>
-              {editingArticle && <button className="btn" type="button" onClick={() => setEditingArticle(null)}>{t("cancel")}</button>}
-            </form>
+        <div className="cards inventory-summary-cards">
+          <Card label={t("articles")} value={articles.length} />
+          <Card label={t("lowStock")} value={lowStockCount} />
+          <Card label={t("inventoryValue")} value={money(totalInventoryValue)} />
+        </div>
+        <div className="inventory-management-grid">
+          <Panel title={editingArticle ? t("editArticle") : t("newArticle")}>
+            {can("gerer-l-inventaire") ? <form key={editingArticle?.id ?? "new-article"} className="form compact inventory-form-grid" onSubmit={submitArticle}>
+              <Select name="activite_id" label={t("activity")} items={refs.activites} loading={loading} defaultValue={editingArticle?.activite_id ? String(editingArticle.activite_id) : undefined} />
+              <input name="nom" aria-label={t("articleName")} placeholder={t("articleName")} required defaultValue={editingArticle?.nom ?? ""} />
+              <OptionSelect name="type_article" label={t("itemType")} defaultValue={editingArticle?.type_article ?? "bien_durable"} items={[{ value: "bien_durable", label: t("durableGood") }, { value: "stock_consommable", label: t("consumableStock") }, { value: "cheptel", label: t("livestock") }]} loading={loading} />
+              <input name="quantite" type="number" min="0" step="0.01" aria-label={t("quantity")} placeholder={t("quantity")} defaultValue={editingArticle?.quantite ?? 1} required />
+              <input name="unite" aria-label={t("unit")} placeholder={t("unit")} defaultValue={editingArticle?.unite ?? "unite"} required />
+              <input name="valeur_unitaire" type="number" min="0" step="0.01" aria-label={t("unitValue")} placeholder={t("unitValue")} defaultValue={editingArticle?.valeur_unitaire ?? 0} />
+              <input name="seuil_alerte" type="number" min="0" step="0.01" aria-label={t("alertThreshold")} placeholder={t("alertThreshold")} defaultValue={editingArticle?.seuil_alerte ?? ""} />
+              <div className="inventory-form-actions">
+                <button className="btn primary" disabled={recordSubmitting}>{recordSubmitting && <span className="user-save-spinner" />}{recordSubmitting ? t("saving") : editingArticle ? t("saveChanges") : t("save")}</button>
+                {editingArticle && <button className="btn secondary" type="button" onClick={() => setEditingArticle(null)}>{t("cancel")}</button>}
+              </div>
+            </form> : <p className="settings-empty">{t("permissionDenied")}</p>}
           </Panel>
-          <Panel title={t("stockMovement") ?? "Mouvement de stock"}>
-            <form className="form compact" onSubmit={submitMouvementArticle}>
-              <Select name="article_id" label="Article" items={articles} loading={loading} />
-              <OptionSelect name="type_mouvement" label="Type mouvement" defaultValue="entree" items={[{ value: "entree", label: "Entrée" }, { value: "sortie", label: "Sortie" }, { value: "ajustement", label: "Ajustement" }]} loading={loading} />
-              <input name="quantite" type="number" step="0.01" placeholder="Quantité" required />
-              <input name="motif" placeholder="Motif" required />
-              <input name="date_mouvement" type="date" defaultValue={new Date().toISOString().slice(0, 10)} />
-              <button className="btn primary">Enregistrer</button>
-            </form>
+          <Panel title={t("stockMovement")}>
+            {can("gerer-l-inventaire") ? <form className="form compact inventory-form-grid" onSubmit={submitMouvementArticle}>
+              <Select name="article_id" label={t("article")} items={articles} loading={loading} />
+              <OptionSelect name="type_mouvement" label={t("movementType")} defaultValue="entree" items={[{ value: "entree", label: t("movementEntry") }, { value: "sortie", label: t("movementExit") }, { value: "ajustement", label: t("movementAdjustment") }]} loading={loading} />
+              <input name="quantite" type="number" min="0.01" step="0.01" aria-label={t("quantity")} placeholder={t("quantity")} required />
+              <input name="motif" aria-label={t("reason")} placeholder={t("reason")} required />
+              <input name="date_mouvement" type="date" aria-label={t("movementDate")} defaultValue={new Date().toISOString().slice(0, 10)} />
+              <div className="inventory-form-actions"><button className="btn primary" disabled={recordSubmitting}>{recordSubmitting && <span className="user-save-spinner" />}{recordSubmitting ? t("saving") : t("save")}</button></div>
+            </form> : <p className="settings-empty">{t("permissionDenied")}</p>}
           </Panel>
-        </Grid>
+        </div>
         <Panel title={t("articles")}>
           <Table
-                  loading={loading}
-                  heads={[t("activities"), "Article", "Type", "Quantité", "Seuil", "Valeur"]} rows={articles.map((a) => [a.activite?.nom ?? "-", a.nom, pill(a.type_article), `${a.quantite} ${a.unite}`, a.seuil_alerte ?? "-", money(Number(a.quantite) * Number(a.valeur_unitaire))])} />
+            loading={loading}
+            heads={[t("activity"), t("articleName"), t("itemType"), t("quantity"), t("alertThreshold"), t("total"), t("actions")]}
+            rows={articles.map((article) => [article.activite?.nom ?? "-", article.nom, pill(article.type_article, t(article.type_article)), `${article.quantite} ${article.unite}`, article.seuil_alerte ?? "-", money(Number(article.quantite) * Number(article.valeur_unitaire)), can("gerer-l-inventaire") ? <ActionGroup key={`inventory-actions-${article.id}`}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingArticle(article)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("inventaire", article.id)} /></ActionGroup> : "-"])} />
         </Panel>
       </>;
     }
@@ -1747,7 +1890,7 @@ export default function Home() {
                   <label className="field-group full"><span>{t("address")}</span><input value={platformForm.adresse} onChange={(event) => setPlatformForm((prev) => ({ ...prev, adresse: event.target.value }))} /></label>
                 </div>
                 <div className="action-row">
-                  <button className="btn primary user-save-button" type="submit" disabled={platformSaving || isDisconnected} aria-busy={platformSaving}>
+                  <button className="btn primary user-save-button" type="submit" disabled={platformSaving} aria-busy={platformSaving}>
                     {platformSaving && <span className="user-save-spinner" aria-hidden="true" />}{platformSaving ? t("userSaving") : t("save")}
                   </button>
                 </div>
@@ -1854,7 +1997,7 @@ export default function Home() {
                 <label className="field-group full"><span>{t("address")}</span><input value={platformForm.adresse} onChange={(event) => setPlatformForm((prev) => ({ ...prev, adresse: event.target.value }))} /></label>
               </div>
               <div className="action-row">
-                <button className="btn primary user-save-button" type="submit" disabled={platformSaving || isDisconnected} aria-busy={platformSaving}>
+                <button className="btn primary user-save-button" type="submit" disabled={platformSaving} aria-busy={platformSaving}>
                   {platformSaving && <span className="user-save-spinner" aria-hidden="true" />}{platformSaving ? t("userSaving") : t("save")}
                 </button>
               </div>
@@ -1895,13 +2038,13 @@ export default function Home() {
                   <div className="payment-days-actions">
                     <button className="btn secondary" type="button" onClick={() => setSelectedPaymentDays([...PAYMENT_WEEKDAYS])}>{t("allDays")}</button>
                     <button className="btn secondary" type="button" onClick={() => setSelectedPaymentDays([])}>{t("noDaysSelected")}</button>
-                    <button className="btn primary" type="button" onClick={() => void applyPaymentDaysToSelectedActivities()} disabled={applyingPaymentDays || isDisconnected} aria-busy={applyingPaymentDays}>
+                    <button className="btn primary" type="button" onClick={() => void applyPaymentDaysToSelectedActivities()} disabled={applyingPaymentDays} aria-busy={applyingPaymentDays}>
                       {applyingPaymentDays && <span className="user-save-spinner" aria-hidden="true" />}{applyingPaymentDays ? t("applying") : t("applyDaysToActivities").replace("{{count}}", String(selectedPaymentActivityIds.length))}
                     </button>
                   </div>
                 </>}
               </section>
-              <button className="btn primary user-save-button" disabled={settingsSaving || isDisconnected} aria-busy={settingsSaving}>
+              <button className="btn primary user-save-button" disabled={settingsSaving} aria-busy={settingsSaving}>
                 {settingsSaving && <span className="user-save-spinner" aria-hidden="true" />}{settingsSaving ? t("userSaving") : t("saveSettings")}
               </button>
             </form> : <p className="settings-empty">{t("permissionDenied")}</p>}
@@ -1910,7 +2053,7 @@ export default function Home() {
 
         <Panel title={t("platformLogo")}>
           <label className={`platform-logo-card${platformLogoSaving ? " is-saving" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) void uploadPlatformLogo(file); }}>
-            <input type="file" accept="image/*" disabled={!can("gerer-les-plateformes") || platformLogoSaving || isDisconnected} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadPlatformLogo(file); event.currentTarget.value = ""; }} />
+            <input type="file" accept="image/*" disabled={!can("gerer-les-plateformes") || platformLogoSaving} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadPlatformLogo(file); event.currentTarget.value = ""; }} />
             <span className="platform-logo-preview">
               {platformImagePreview ? <img src={platformImageUrl(platformImagePreview)} alt={t("platformLogo")} /> : <span className="platform-logo-default" aria-label="KOUE">K</span>}
               {platformLogoSaving && <span className="platform-logo-saving"><span className="user-save-spinner" /></span>}
@@ -1918,7 +2061,7 @@ export default function Home() {
             <strong>{platformImagePreview ? t("changeLogo") : t("addLogo")}</strong>
             <small>{t("dropLogo")}</small>
           </label>
-          {platformImagePreview && can("gerer-les-plateformes") && <button className="btn danger platform-logo-remove" type="button" disabled={platformLogoSaving || isDisconnected} onClick={() => void removePlatformLogo()}>{t("removeLogo")}</button>}
+          {platformImagePreview && can("gerer-les-plateformes") && <button className="btn danger platform-logo-remove" type="button" disabled={platformLogoSaving} onClick={() => void removePlatformLogo()}>{t("removeLogo")}</button>}
           <div className="platform-settings-summary">
             <div><span>{t("platform")}</span><strong>{user.plateforme?.nom ?? "-"}</strong></div>
             <div><span>{t("role")}</span><strong>{user.role?.nom ?? "-"}</strong></div>
@@ -2482,6 +2625,11 @@ function UserStatusPill({ status, labels }: { status: string; labels: { active: 
   if (status === "desactive") return <span className="pill user-status user-inactive">{labels.inactive}</span>;
   if (status === "suspendu") return <span className="pill user-status user-suspended">{labels.suspended}</span>;
   return <span className="pill user-status user-active">{labels.active}</span>;
+}
+
+function formatConnectionDuration(minutes: number, translate: (key: string) => string) {
+  const totalMinutes = Math.floor(Math.abs(minutes));
+  return `${Math.floor(totalMinutes / 60)} ${translate("hoursShort")} ${totalMinutes % 60} ${translate("minutesShort")}`;
 }
 
 function money(value?: string | number) {

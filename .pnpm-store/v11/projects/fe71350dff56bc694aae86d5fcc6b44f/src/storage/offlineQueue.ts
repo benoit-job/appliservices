@@ -14,6 +14,7 @@ export type OfflineOperation = {
   path: string;
   method: "POST" | "PUT" | "PATCH" | "DELETE";
   payload: unknown;
+  permission?: string;
   createdAt: string;
   attempts: number;
   status: "pending" | "conflict";
@@ -40,6 +41,7 @@ function normalizeOperation(value: Partial<OfflineOperation> & Record<string, un
     path: value.path,
     method: value.method as OfflineOperation["method"],
     payload: value.payload,
+    permission: typeof value.permission === "string" ? value.permission : undefined,
     createdAt: typeof value.createdAt === "string" ? value.createdAt : new Date(Date.now() + index).toISOString(),
     attempts: typeof value.attempts === "number" ? value.attempts : 0,
     status: value.status === "conflict" ? "conflict" : "pending",
@@ -76,6 +78,7 @@ export async function enqueueOperation(operation: Omit<OfflineOperation, "id" | 
     path: operation.path,
     method: operation.method,
     payload: operation.payload,
+    permission: operation.permission,
     createdAt: operation.createdAt ?? new Date().toISOString(),
     attempts: operation.attempts ?? existing?.attempts ?? 0,
     status: operation.status ?? "pending",
@@ -95,7 +98,7 @@ export async function removeQueuedOperation(id: string) {
   await saveQueue(queue.filter((item) => item.id !== id));
 }
 
-export async function flushQueue(api: (path: string, options: RequestInit) => Promise<unknown>): Promise<QueueSyncResult> {
+export async function flushQueue(api: (path: string, options: RequestInit) => Promise<unknown>, can?: (permission: string) => boolean): Promise<QueueSyncResult> {
   const queue = await getQueue();
   let remaining = [...queue];
   let synced = 0;
@@ -103,17 +106,25 @@ export async function flushQueue(api: (path: string, options: RequestInit) => Pr
 
   for (const operation of queue) {
     if (operation.status === "conflict") continue;
+    if (operation.permission && can && !can(operation.permission)) {
+      const updated = { ...operation, status: "conflict" as const, lastError: "Permission required for this operation is no longer granted." };
+      remaining = remaining.map((item) => item.id === operation.id ? updated : item);
+      await saveQueue(remaining);
+      continue;
+    }
     try {
       const payload = operation.payload as Record<string, unknown> | null;
       const receipt = payload && typeof payload === "object" ? payload.justificatif as { uri?: string; name?: string; type?: string } | undefined : undefined;
+      const fileUpload = payload && typeof payload === "object" ? payload.__fileUpload as { uri?: string; name?: string; type?: string; field?: string } | undefined : undefined;
       let body: BodyInit | undefined;
       if (operation.method !== "DELETE") {
-        if (receipt?.uri && receipt.name && receipt.type) {
+        if ((receipt?.uri && receipt.name && receipt.type) || (fileUpload?.uri && fileUpload.name && fileUpload.type && fileUpload.field)) {
           const form = new FormData();
           Object.entries(payload ?? {}).forEach(([key, value]) => {
-            if (key !== "justificatif" && value !== undefined && value !== null) form.append(key, Array.isArray(value) ? value.join(",") : String(value));
+            if (key !== "justificatif" && key !== "__fileUpload" && value !== undefined && value !== null) form.append(key, Array.isArray(value) ? value.join(",") : String(value));
           });
-          form.append("justificatif", { uri: receipt.uri, name: receipt.name, type: receipt.type } as unknown as Blob);
+          if (receipt?.uri && receipt.name && receipt.type) form.append("justificatif", { uri: receipt.uri, name: receipt.name, type: receipt.type } as unknown as Blob);
+          else if (fileUpload?.uri && fileUpload.name && fileUpload.type && fileUpload.field) form.append(fileUpload.field, { uri: fileUpload.uri, name: fileUpload.name, type: fileUpload.type } as unknown as Blob);
           body = form;
         } else {
           body = JSON.stringify(operation.payload);

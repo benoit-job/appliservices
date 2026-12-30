@@ -169,12 +169,26 @@ class TransactionController extends ApiController
     private function validerDonnees(Request $request): array
     {
         $this->normaliserSelectsMultiples($request, ['activite_id', 'categorie_id', 'type', 'echeance_id', 'mode_paiement']);
+        $user = $request->user();
+        $activityIds = collect($request->input('select_values.activite_id', [$request->input('activite_id')]))
+            ->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        $activiteExiste = Rule::exists('activites', 'id')->where(function ($query) use ($user): void {
+            if ($user && ! $user->est_compte_entreprise) {
+                $query->where('plateforme_id', $user->plateforme_id);
+            }
+            $query->whereNull('deleted_at');
+        });
+        $echeanceExiste = Rule::exists('echeances_versements', 'id')->where(function ($query) use ($activityIds): void {
+            $query->whereIn('activite_id', $activityIds->all())->whereNull('deleted_at');
+        });
+
         $donnees = $request->validate([
-            'activite_id' => ['required', 'exists:activites,id'],
+            'activite_id' => ['required', $activiteExiste],
+            'select_values.activite_id.*' => [$activiteExiste],
             'categorie_id' => ['nullable', 'exists:categories_transactions,id'],
             'type' => ['required', Rule::in(['revenu', 'decaissement'])],
             'montant' => ['required', 'numeric', 'min:1'],
-            'echeance_id' => ['nullable', 'exists:echeances_versements,id'],
+            'echeance_id' => ['nullable', $echeanceExiste],
             'mode_paiement' => ['required', Rule::in(['especes', 'mobile_money', 'banque', 'autre'])],
             'date_transaction' => ['required', 'date'],
             'justificatif' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
@@ -182,7 +196,6 @@ class TransactionController extends ApiController
             'select_values' => ['nullable', 'array'],
         ]);
 
-        $user = $request->user();
         if ($user?->role?->slug === 'gerant') {
             $activityIds = collect($donnees['select_values']['activite_id'] ?? [$donnees['activite_id'] ?? null])
                 ->filter()->map(fn ($id) => (int) $id)->unique();

@@ -3,7 +3,7 @@ export type WebOfflineOperation = {
   path: string;
   method: "POST" | "PUT" | "PATCH" | "DELETE";
   payload?: unknown;
-  permission: string;
+  permission?: string;
   createdAt: string;
   status: "pending" | "conflict";
   lastError?: string;
@@ -24,7 +24,7 @@ export function saveOfflineQueue(userId: number, queue: WebOfflineOperation[]) {
   localStorage.setItem(queueKey(userId), JSON.stringify(queue));
 }
 
-export function makeOfflineOperation(path: string, method: WebOfflineOperation["method"], payload: unknown, permission: string): WebOfflineOperation {
+export function makeOfflineOperation(path: string, method: WebOfflineOperation["method"], payload: unknown, permission?: string): WebOfflineOperation {
   return { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`, path, method, payload, permission, createdAt: new Date().toISOString(), status: "pending" };
 }
 
@@ -38,7 +38,7 @@ export async function flushOfflineQueue(
   let interrupted: string | undefined;
   for (const operation of queue) {
     if (operation.status === "conflict") continue;
-    if (!can(operation.permission)) {
+    if (operation.permission && !can(operation.permission)) {
       const updated = { ...operation, status: "conflict" as const, lastError: "La permission requise n’est plus accordée." };
       remaining = remaining.map((item) => item.id === operation.id ? updated : item);
       saveOfflineQueue(userId, remaining);
@@ -47,16 +47,22 @@ export async function flushOfflineQueue(
     try {
       const payload = operation.payload as Record<string, unknown> | null;
       const receipt = payload && typeof payload === "object" ? payload.justificatif as { dataUrl?: string; name?: string; type?: string } | undefined : undefined;
+      const fileUpload = payload && typeof payload === "object" ? payload.__fileUpload as { dataUrl?: string; name?: string; type?: string; field?: string } | undefined : undefined;
       let body: BodyInit | undefined;
       if (operation.method !== "DELETE") {
-        if (receipt?.dataUrl && receipt.name && receipt.type) {
+        if ((receipt?.dataUrl && receipt.name && receipt.type) || (fileUpload?.dataUrl && fileUpload.name && fileUpload.type && fileUpload.field)) {
           const form = new FormData();
           Object.entries(payload ?? {}).forEach(([key, value]) => {
-            if (key !== "justificatif" && value !== undefined && value !== null) form.append(key, typeof value === "string" ? value : JSON.stringify(value));
+            if (key !== "justificatif" && key !== "__fileUpload" && value !== undefined && value !== null) form.append(key, typeof value === "string" ? value : JSON.stringify(value));
           });
           if (operation.method === "PUT") form.append("_method", "PUT");
-          const response = await fetch(receipt.dataUrl);
-          form.append("justificatif", new File([await response.blob()], receipt.name, { type: receipt.type }));
+          if (receipt?.dataUrl && receipt.name && receipt.type) {
+            const response = await fetch(receipt.dataUrl);
+            form.append("justificatif", new File([await response.blob()], receipt.name, { type: receipt.type }));
+          } else if (fileUpload?.dataUrl && fileUpload.name && fileUpload.type && fileUpload.field) {
+            const response = await fetch(fileUpload.dataUrl);
+            form.append(fileUpload.field, new File([await response.blob()], fileUpload.name, { type: fileUpload.type }));
+          }
           body = form;
         } else body = JSON.stringify(operation.payload ?? {});
       }
