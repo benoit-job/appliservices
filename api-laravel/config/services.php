@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'expo_push' => [
+        'access_token' => env('EXPO_PUSH_ACCESS_TOKEN'),
+    ],
+
 ];

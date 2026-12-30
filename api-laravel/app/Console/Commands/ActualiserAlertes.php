@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\ArticleInventaire;
 use App\Models\Notification;
 use App\Services\EcheanceVersementService;
+use App\Services\PushNotificationService;
 use Illuminate\Console\Command;
 
 class ActualiserAlertes extends Command
@@ -21,6 +22,7 @@ class ActualiserAlertes extends Command
                 'titre' => 'Retard de versement',
                 'message' => "{$echeance->activite?->code} - {$echeance->activite?->nom} : échéance du {$echeance->debut_periode->format('d/m/Y')} au {$echeance->fin_periode->format('d/m/Y')} en retard.",
                 'type_notification' => 'retard',
+                'plateforme_id' => $echeance->activite?->plateforme_id,
             ]);
         }
 
@@ -33,10 +35,13 @@ class ActualiserAlertes extends Command
                     'titre' => 'Stock bas',
                     'message' => "{$article->nom} est sous le seuil dans {$article->activite?->code}.",
                     'type_notification' => 'stock',
+                    'plateforme_id' => $article->activite?->plateforme_id,
                 ]);
             });
 
-        $this->info("Alertes de retard actualisées : {$echeancesEnRetard->count()}");
+        $pushEnvoyees = app(PushNotificationService::class)->envoyerAlertesEnAttente();
+
+        $this->info("Alertes de retard actualisées : {$echeancesEnRetard->count()} ; notifications push envoyées : {$pushEnvoyees}");
 
         return self::SUCCESS;
     }

@@ -6,12 +6,15 @@ import {
   Animated,
   Image,
   Pressable,
+  Platform,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
 import * as ImagePicker from "expo-image-picker";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -113,6 +116,17 @@ const paymentOptions = [
   { id: "autre", nom: "Autre" },
 ];
 
+const pushTokenStorageKey = "koue_manager_push_token";
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
 function ZigzagMark({ color, size = 34, opacity = 1 }: { color: string; size?: number; opacity?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 40 40" opacity={opacity}>
@@ -209,6 +223,8 @@ export default function App() {
   const [roles, setRoles] = useState<Role[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushSaving, setPushSaving] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [parametres, setParametres] = useState<Parametre[]>([]);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
@@ -355,6 +371,7 @@ export default function App() {
       try {
         const me = await api<{ utilisateur: User }>("moi");
         setUserState(me.utilisateur);
+        setPushEnabled(Boolean(await AsyncStorage.getItem(pushTokenStorageKey)));
         await loadData();
       } catch {
         await clearToken();
@@ -1113,10 +1130,75 @@ export default function App() {
   }
 
   async function logout() {
+    const pushToken = await AsyncStorage.getItem(pushTokenStorageKey);
+    if (pushToken) {
+      try {
+        await api("notifications/push-device", { method: "DELETE", body: JSON.stringify({ expo_push_token: pushToken }) });
+      } catch {
+        // Le serveur retirera les jetons périmés dès qu’il recevra leur prochain échec d’envoi.
+      }
+      await AsyncStorage.removeItem(pushTokenStorageKey);
+      setPushEnabled(false);
+    }
     await clearToken();
     setUserState(null);
     setRoute("tableau-bord");
     setMenuOpen(false);
+  }
+
+  async function togglePushNotifications() {
+    if (pushSaving) return;
+    setPushSaving(true);
+    try {
+      if (pushEnabled) {
+        const pushToken = await AsyncStorage.getItem(pushTokenStorageKey);
+        if (pushToken) {
+          await api("notifications/push-device", { method: "DELETE", body: JSON.stringify({ expo_push_token: pushToken }) });
+          await AsyncStorage.removeItem(pushTokenStorageKey);
+        }
+        setPushEnabled(false);
+        showToast(t("pushDisabled"));
+        return;
+      }
+
+      if (Platform.OS !== "android" && Platform.OS !== "ios") {
+        Alert.alert(t("notifications"), t("pushMobileOnly"));
+        return;
+      }
+
+      const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+      if (!projectId) {
+        Alert.alert(t("notifications"), t("pushProjectMissing"));
+        return;
+      }
+
+      if (Platform.OS === "android") {
+        await Notifications.setNotificationChannelAsync("default", {
+          name: t("notifications"),
+          importance: Notifications.AndroidImportance.HIGH,
+        });
+      }
+
+      let permission = await Notifications.getPermissionsAsync();
+      if (permission.status !== "granted") permission = await Notifications.requestPermissionsAsync();
+      if (permission.status !== "granted") {
+        Alert.alert(t("notifications"), t("pushPermissionDenied"));
+        return;
+      }
+
+      const expoPushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+      await api("notifications/push-device", {
+        method: "POST",
+        body: JSON.stringify({ expo_push_token: expoPushToken, plateforme: Platform.OS }),
+      });
+      await AsyncStorage.setItem(pushTokenStorageKey, expoPushToken);
+      setPushEnabled(true);
+      showToast(t("pushEnabled"));
+    } catch (error) {
+      Alert.alert(t("notifications"), error instanceof Error ? error.message : t("pushFailed"));
+    } finally {
+      setPushSaving(false);
+    }
   }
 
   function handleLogout() {
@@ -1903,6 +1985,18 @@ export default function App() {
       return (
         <>
           <SectionTitle title={t("notifications")} subtitle={t("notificationsSubtitle")} />
+          <View style={[styles.card, { padding: 14, marginBottom: 14 }]}>
+            <Text style={{ color: colors.muted, marginBottom: 10 }}>{t("pushHint")}</Text>
+            <Pressable
+              disabled={pushSaving || offlineMode}
+              style={[styles.primary, (pushSaving || offlineMode) && { opacity: 0.6 }]}
+              onPress={() => void togglePushNotifications()}
+            >
+              {pushSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : (
+                <Text style={styles.primaryText}>{t(pushEnabled ? "pushDisable" : "pushEnable")}</Text>
+              )}
+            </Pressable>
+          </View>
           <DataTable
             loading={refreshing}
             title={t("alertCenter")}

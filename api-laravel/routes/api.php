@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\ParametreController;
 use App\Http\Controllers\Api\V1\PermissionController;
 use App\Http\Controllers\Api\V1\PlateformeController;
+use App\Http\Controllers\Api\V1\PushDeviceController;
 use App\Http\Controllers\Api\V1\RapportController;
 use App\Http\Controllers\Api\V1\ReferenceController;
 use App\Http\Controllers\Api\V1\RoleController;
@@ -102,6 +103,8 @@ Route::prefix('v1')->group(function () {
 
         Route::get('notifications', [NotificationController::class, 'index'])->middleware('permission:voir-notifications');
         Route::patch('notifications/{notification}/lue', [NotificationController::class, 'marquerLue'])->middleware('permission:voir-notifications');
+        Route::post('notifications/push-device', [PushDeviceController::class, 'store'])->middleware('permission:voir-notifications');
+        Route::delete('notifications/push-device', [PushDeviceController::class, 'destroy'])->middleware('permission:voir-notifications');
         Route::get('audit', [AuditController::class, 'index'])->middleware('permission:voir-audit');
         Route::get('parametres', [ParametreController::class, 'index'])->middleware('permission:voir-parametres|gerer-les-parametres');
         Route::put('parametres', [ParametreController::class, 'update'])->middleware('permission:gerer-les-parametres');
