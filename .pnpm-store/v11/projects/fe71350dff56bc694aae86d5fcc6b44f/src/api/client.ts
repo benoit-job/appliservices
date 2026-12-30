@@ -15,6 +15,14 @@ const resolveApiBaseUrl = () => {
 };
 
 const API_URL = resolveApiBaseUrl();
+const API_ORIGIN = API_URL.replace(/\/api\/v1\/?$/, "");
+
+export function resolveApiAssetUrl(path?: string | null) {
+  if (!path) return "";
+  if (/^(https?|data|file|content|blob):/i.test(path)) return path;
+  const route = path.startsWith("/storage/logos/") ? `/api/v1${path}` : path;
+  return `${API_ORIGIN}/${route.replace(/^\/+/, "")}`;
+}
 
 export async function checkApiConnectivity() {
   const controller = new AbortController();

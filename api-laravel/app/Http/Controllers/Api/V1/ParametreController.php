@@ -3,14 +3,28 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Models\Parametre;
+use App\Models\ParametrePlateforme;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ParametreController extends ApiController
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        return $this->ok(['donnees' => Parametre::orderBy('cle')->get()]);
+        $plateformeId = $request->user()?->plateforme_id;
+        if ($plateformeId && !ParametrePlateforme::where('plateforme_id', $plateformeId)->exists()) {
+            foreach (Parametre::orderBy('cle')->get() as $parametre) {
+                ParametrePlateforme::firstOrCreate(
+                    ['plateforme_id' => $plateformeId, 'cle' => $parametre->cle],
+                    ['valeur' => $parametre->valeur, 'description' => $parametre->description]
+                );
+            }
+        }
+        $parametres = $plateformeId
+            ? ParametrePlateforme::where('plateforme_id', $plateformeId)->orderBy('cle')->get()
+            : Parametre::orderBy('cle')->get();
+
+        return $this->ok(['donnees' => $parametres]);
     }
 
     public function update(Request $request): JsonResponse
@@ -22,18 +36,27 @@ class ParametreController extends ApiController
             'parametres.*.description' => ['nullable', 'string'],
         ]);
 
+        $plateformeId = $request->user()?->plateforme_id;
         foreach ($donnees['parametres'] as $parametre) {
-            Parametre::updateOrCreate(
-                ['cle' => $parametre['cle']],
-                [
-                    'valeur' => $parametre['valeur'] ?? null,
-                    'description' => $parametre['description'] ?? null,
-                ]
-            );
+            if ($plateformeId) {
+                ParametrePlateforme::updateOrCreate(
+                    ['plateforme_id' => $plateformeId, 'cle' => $parametre['cle']],
+                    ['valeur' => $parametre['valeur'] ?? null, 'description' => $parametre['description'] ?? null]
+                );
+            } else {
+                Parametre::updateOrCreate(
+                    ['cle' => $parametre['cle']],
+                    ['valeur' => $parametre['valeur'] ?? null, 'description' => $parametre['description'] ?? null]
+                );
+            }
         }
 
         $this->auditer($request, 'modifier', 'parametres', null, $donnees);
 
-        return $this->ok(['donnees' => Parametre::orderBy('cle')->get()], 'Paramètres mis à jour.');
+        $parametres = $plateformeId
+            ? ParametrePlateforme::where('plateforme_id', $plateformeId)->orderBy('cle')->get()
+            : Parametre::orderBy('cle')->get();
+
+        return $this->ok(['donnees' => $parametres], 'Paramètres mis à jour.');
     }
 }

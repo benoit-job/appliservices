@@ -38,6 +38,14 @@ const fileToDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
+function platformImageUrl(path?: string | null) {
+  if (!path) return "";
+  if (/^(https?|blob|data):/i.test(path)) return path;
+  const apiOrigin = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8020").replace(/\/api\/v1\/?$/, "").replace(/\/$/, "");
+  const route = path.startsWith("/storage/logos/") ? `/api/v1${path}` : path;
+  return `${apiOrigin}/${route.replace(/^\/+/, "")}`;
+}
+
 const routes = [
   ["tableau-bord", "dashboard", "▦"],
   ["vue-ensemble", "overview", "◫"],
@@ -64,8 +72,10 @@ export default function Home() {
   const [editingPlatform, setEditingPlatform] = useState(false);
   const [profileForm, setProfileForm] = useState({ nom: "", email: "", telephone: "", statut: "actif" });
   const [platformForm, setPlatformForm] = useState({ nom: "", slug: "", email_contact: "", telephone_contact: "", adresse: "" });
-  const [platformImage, setPlatformImage] = useState<File | null>(null);
   const [platformImagePreview, setPlatformImagePreview] = useState<string | null>(null);
+  const [platformSaving, setPlatformSaving] = useState(false);
+  const [platformLogoSaving, setPlatformLogoSaving] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [offlineMode, setOfflineMode] = useState(false);
@@ -323,6 +333,12 @@ export default function Home() {
   async function chargerRoute(nextRoute: string) {
     if (!canOpenRoute(nextRoute)) return;
     await runLoader(async () => {
+      if ((nextRoute === "info-plateforme" || nextRoute === "infos") && user?.plateforme?.id) {
+        const response = await api<{ donnees: NonNullable<User["plateforme"]> }>(`plateformes/${user.plateforme.id}`);
+        const updatedUser = { ...user, plateforme: response.donnees };
+        setUser(updatedUser);
+        localStorage.setItem("koue_user", JSON.stringify(updatedUser));
+      }
       if (nextRoute === "tableau-bord") setDashboard(await api("tableau-bord"));
       if (nextRoute === "vue-ensemble") {
         const query = filtersToQuery(chartFilters);
@@ -461,7 +477,9 @@ export default function Home() {
 
   async function savePlatform() {
     if (!user?.plateforme?.id) return;
-
+    if (!can("gerer-les-plateformes")) { showToast(t("permissionDenied")); return; }
+    if (isDisconnected) { showToast(t("recordsOnlineOnly")); return; }
+    setPlatformSaving(true);
     const payload = new FormData();
     payload.append("nom", platformForm.nom);
     payload.append("slug", platformForm.slug);
@@ -471,16 +489,66 @@ export default function Home() {
     payload.append("statut", user.plateforme.statut ?? "actif");
     payload.append("limite_utilisateurs", String(user.plateforme.limite_utilisateurs ?? 10));
     payload.append("limite_activites", String(user.plateforme.limite_activites ?? 25));
-    if (platformImage) payload.append("image", platformImage);
+    try {
+      await api(`plateformes/${user.plateforme.id}`, { method: "POST", body: payload, headers: { "X-HTTP-Method-Override": "PUT" } });
+      const response = await api<{ utilisateur: User }>("moi");
+      localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
+      setUser(response.utilisateur);
+      setEditingPlatform(false);
+      showToast(t("platformSaved"));
+      await Swal.fire({ title: t("platformSaved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
+    } catch (err) {
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
+    } finally { setPlatformSaving(false); }
+  }
 
-    await api(`plateformes/${user.plateforme.id}`, { method: "POST", body: payload, headers: { "X-HTTP-Method-Override": "PUT" } });
-    const response = await api<{ utilisateur: User }>("moi");
-    localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
-    setUser(response.utilisateur);
-    setPlatformImage(null);
-    setPlatformImagePreview(response.utilisateur.plateforme?.image_url ?? null);
-    setEditingPlatform(false);
-    showToast(t("platformSaved"));
+  async function uploadPlatformLogo(file: File) {
+    if (!can("gerer-les-plateformes")) { showToast(t("permissionDenied")); return; }
+    if (!user?.plateforme?.id) return;
+    if (isDisconnected) { showToast(t("recordsOnlineOnly")); return; }
+    const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const allowedExtensions = ["jpg", "jpeg", "png", "webp", "heic", "heif", "avif"];
+    const allowedMime = /^image\/(jpeg|png|webp|heic|heif|avif)(-sequence)?$/i.test(file.type);
+    if ((!allowedMime && !allowedExtensions.includes(extension)) || file.size > 8 * 1024 * 1024) {
+      await Swal.fire({ title: t("platformLogo"), text: t("dropLogo"), icon: "warning", width: 360, background: "var(--surface)", color: "var(--text)" });
+      return;
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setPlatformImagePreview(previewUrl);
+    setPlatformLogoSaving(true);
+    const payload = new FormData(); payload.append("image", file);
+    try {
+      await api(`plateformes/${user.plateforme.id}/logo`, { method: "POST", body: payload });
+      const response = await api<{ utilisateur: User }>("moi");
+      localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
+      setUser(response.utilisateur);
+      setPlatformImagePreview(response.utilisateur.plateforme?.image_url ?? null);
+      showToast(t("logoSaved"));
+      await Swal.fire({ title: t("logoSaved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
+    } catch (err) {
+      URL.revokeObjectURL(previewUrl);
+      setPlatformImagePreview(user.plateforme.image_url ?? null);
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
+    } finally { setPlatformLogoSaving(false); }
+  }
+
+  async function removePlatformLogo() {
+    if (!can("gerer-les-plateformes")) { showToast(t("permissionDenied")); return; }
+    if (!user?.plateforme?.id || isDisconnected) { showToast(t(isDisconnected ? "recordsOnlineOnly" : "permissionDenied")); return; }
+    const confirmation = await Swal.fire({ title: t("removeLogoTitle"), text: t("removeLogoText"), icon: "warning", showCancelButton: true, confirmButtonText: t("delete"), cancelButtonText: t("cancel"), confirmButtonColor: "var(--red)", background: "var(--surface)", color: "var(--text)", width: 360 });
+    if (!confirmation.isConfirmed) return;
+    setPlatformLogoSaving(true);
+    try {
+      await api(`plateformes/${user.plateforme.id}/logo`, { method: "DELETE" });
+      const response = await api<{ utilisateur: User }>("moi");
+      localStorage.setItem("koue_user", JSON.stringify(response.utilisateur));
+      setUser(response.utilisateur);
+      setPlatformImagePreview(null);
+      showToast(t("logoRemoved"));
+      await Swal.fire({ title: t("logoRemoved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
+    } catch (err) {
+      await Swal.fire({ title: t("deleteError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
+    } finally { setPlatformLogoSaving(false); }
   }
 
   function showToast(message: string) {
@@ -762,14 +830,23 @@ export default function Home() {
 
   async function submitParametres(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!can("gerer-les-parametres")) { showToast(t("permissionDenied")); return; }
+    if (isDisconnected) { showToast(t("recordsOnlineOnly")); return; }
     const data = new FormData(event.currentTarget);
     const payload = parametres.map((parametre) => ({
       cle: parametre.cle,
       valeur: String(data.get(`valeur:${parametre.cle}`) ?? ""),
       description: String(data.get(`description:${parametre.cle}`) ?? ""),
     }));
-    const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
-    setParametres(response.donnees);
+    setSettingsSaving(true);
+    try {
+      const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
+      setParametres(response.donnees);
+      showToast(t("settingsSaved"));
+      await Swal.fire({ title: t("settingsSaved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
+    } catch (err) {
+      await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
+    } finally { setSettingsSaving(false); }
   }
 
   async function filtrerRapport(event: FormEvent<HTMLFormElement>) {
@@ -1091,12 +1168,12 @@ export default function Home() {
             <button className="icon-button menu-button" type="button" onClick={toggleNavigation} aria-label="Ouvrir ou fermer le menu" aria-expanded={mobileMenuOpen || !sidebarCollapsed}>☰</button>
             <label className="search platform-search">
               <span className="platform-search-logo" aria-hidden="true">
-                {user?.plateforme?.image_url ? <img src={user.plateforme.image_url} alt="" /> : <span>K</span>}
+                {user?.plateforme?.image_url ? <img src={platformImageUrl(user.plateforme.image_url)} alt="" /> : <span>K</span>}
               </span>
               <input placeholder={t("search")} aria-label={t("search")} />
             </label>
             <div className="top-actions">
-              <button className={`icon-button refresh-button${loading ? " is-refreshing" : ""}`} type="button" onClick={() => void chargerRoute(route)} disabled={loading} title={t("refresh")} aria-label={t("refresh")}>
+              <button className={`icon-button refresh-button${loading ? " is-refreshing" : ""}`} type="button" onClick={() => void chargerBase()} disabled={loading} title={t("refresh")} aria-label={t("refresh")}>
                 <svg className="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" /></svg>
               </button>
               <button className="icon-button" type="button" onClick={() => { if (!document.fullscreenElement) void document.documentElement.requestFullscreen(); else void document.exitFullscreen(); }} title="Plein écran">▦</button>
@@ -1577,25 +1654,25 @@ export default function Home() {
     if (route === "info-plateforme" || route === "infos") {
       const plateforme = user.plateforme ?? {};
       return <>
-        <PageTitle title="Plateforme" subtitle="Informations de la plateforme associée au compte." />
+        <PageTitle title={t("platform")} subtitle={t("platformSubtitle")} />
         <div className="info-shell">
-          <Panel title="Identité de la plateforme">
+          <Panel title={t("platform")}>
             <div className="info-header">
-              <div className="profile-avatar large">{plateforme.image_url ? <img src={plateforme.image_url} alt={plateforme.nom ?? "Plateforme"} /> : <span>🏢</span>}</div>
+              <div className="profile-avatar large">{plateforme.image_url ? <img src={platformImageUrl(plateforme.image_url)} alt={plateforme.nom ?? t("client")} /> : <span className="platform-logo-default" aria-label="KOUE">K</span>}</div>
               <div>
-                <div className="mini-badge">Plateforme active</div>
-                <strong className="info-title">{plateforme.nom ?? "Plateforme"}</strong>
+                <div className="mini-badge">{t("clientActive")}</div>
+                <strong className="info-title">{plateforme.nom ?? t("client")}</strong>
                 <span className="info-subtitle">{plateforme.slug ?? "-"}</span>
               </div>
-              <button className="btn secondary" type="button" onClick={() => setEditingPlatform((value) => !value)}>{editingPlatform ? "Annuler" : "Modifier"}</button>
+              {can("gerer-les-plateformes") && <button className="btn secondary" type="button" onClick={() => setEditingPlatform((value) => !value)}>{editingPlatform ? t("cancel") : t("edit")}</button>}
             </div>
 
             {!editingPlatform ? (
               <div className="info-list">
-                <div><label>Email</label><span>{plateforme.email_contact ?? "-"}</span></div>
-                <div><label>Téléphone</label><span>{plateforme.telephone_contact ?? "-"}</span></div>
-                <div><label>Adresse</label><span>{plateforme.adresse ?? "-"}</span></div>
-                <div><label>Statut</label><span>{plateforme.statut ?? "actif"}</span></div>
+                <div><label>{t("email")}</label><span>{plateforme.email_contact ?? "-"}</span></div>
+                <div><label>{t("phone")}</label><span>{plateforme.telephone_contact ?? "-"}</span></div>
+                <div><label>{t("address")}</label><span>{plateforme.adresse ?? "-"}</span></div>
+                <div><label>{t("status")}</label><span>{plateforme.statut ? t(plateforme.statut) : "-"}</span></div>
               </div>
             ) : (
               <form className="info-form" onSubmit={(event) => { event.preventDefault(); void savePlatform(); }}>
@@ -1605,50 +1682,37 @@ export default function Home() {
                   onDrop={(event) => {
                     event.preventDefault();
                     const file = event.dataTransfer.files[0];
-                    if (file) {
-                      if (!file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
-                      setPlatformImage(file);
-                      setPlatformImagePreview(URL.createObjectURL(file));
-                    }
+                    if (file) void uploadPlatformLogo(file);
                   }}
                 >
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/*"
                     onChange={(event) => {
                       const file = event.target.files?.[0];
-                      if (!file) return;
-                      if (!file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
-                      setPlatformImage(file);
-                      setPlatformImagePreview(URL.createObjectURL(file));
+                      if (file) void uploadPlatformLogo(file);
+                      event.currentTarget.value = "";
                     }}
                   />
                   <span className="logo-dropzone-preview">
-                    {platformImagePreview ? <img src={platformImagePreview} alt={t("platformLogo")} /> : <span aria-hidden="true">+</span>}
+                    {platformImagePreview ? <img src={platformImageUrl(platformImagePreview)} alt={t("platformLogo")} /> : <span className="platform-logo-default" aria-label="KOUE">K</span>}
                   </span>
                   <span><strong>{t("platformLogo")}</strong><small>{t("dropLogo")}</small></span>
                 </label>
                 <div className="field-grid">
-                  <label className="field-group"><span>Nom</span><input value={platformForm.nom} onChange={(event) => setPlatformForm((prev) => ({ ...prev, nom: event.target.value }))} /></label>
-                  <label className="field-group"><span>Slug</span><input value={platformForm.slug} onChange={(event) => setPlatformForm((prev) => ({ ...prev, slug: event.target.value }))} /></label>
-                  <label className="field-group"><span>Email</span><input type="email" value={platformForm.email_contact} onChange={(event) => setPlatformForm((prev) => ({ ...prev, email_contact: event.target.value }))} /></label>
-                  <label className="field-group"><span>Téléphone</span><input value={platformForm.telephone_contact} onChange={(event) => setPlatformForm((prev) => ({ ...prev, telephone_contact: event.target.value }))} /></label>
-                  <label className="field-group full"><span>Adresse</span><input value={platformForm.adresse} onChange={(event) => setPlatformForm((prev) => ({ ...prev, adresse: event.target.value }))} /></label>
+                  <label className="field-group"><span>{t("name")}</span><input value={platformForm.nom} onChange={(event) => setPlatformForm((prev) => ({ ...prev, nom: event.target.value }))} /></label>
+                  <label className="field-group"><span>{t("slug")}</span><input value={platformForm.slug} onChange={(event) => setPlatformForm((prev) => ({ ...prev, slug: event.target.value }))} /></label>
+                  <label className="field-group"><span>{t("email")}</span><input type="email" value={platformForm.email_contact} onChange={(event) => setPlatformForm((prev) => ({ ...prev, email_contact: event.target.value }))} /></label>
+                  <label className="field-group"><span>{t("phone")}</span><input value={platformForm.telephone_contact} onChange={(event) => setPlatformForm((prev) => ({ ...prev, telephone_contact: event.target.value }))} /></label>
+                  <label className="field-group full"><span>{t("address")}</span><input value={platformForm.adresse} onChange={(event) => setPlatformForm((prev) => ({ ...prev, adresse: event.target.value }))} /></label>
                 </div>
                 <div className="action-row">
-                  <button className="btn primary" type="submit">Enregistrer</button>
+                  <button className="btn primary user-save-button" type="submit" disabled={platformSaving || isDisconnected} aria-busy={platformSaving}>
+                    {platformSaving && <span className="user-save-spinner" aria-hidden="true" />}{platformSaving ? t("userSaving") : t("save")}
+                  </button>
                 </div>
               </form>
             )}
-          </Panel>
-
-          <Panel title="Informations générales">
-            <div className="info-list">
-              <div><label>Entreprise</label><span>KOUECONSOLIDATED</span></div>
-              <div><label>Compte</label><span>{user.role?.nom ?? "Utilisateur"}</span></div>
-              <div><label>Utilisateurs</label><span>{plateforme.limite_utilisateurs ? `${(user.plateforme as { utilisateurs_count?: number })?.utilisateurs_count ?? 0} / ${plateforme.limite_utilisateurs}` : "-"}</span></div>
-              <div><label>Activités</label><span>{plateforme.limite_activites ? `${(user.plateforme as { activites_count?: number })?.activites_count ?? 0} / ${plateforme.limite_activites}` : "-"}</span></div>
-            </div>
           </Panel>
         </div>
       </>;
@@ -1706,7 +1770,7 @@ export default function Home() {
             <div className="info-list">
               <div><label>Rôle</label><span>{user.role?.nom ?? "Utilisateur"}</span></div>
               <div><label>Dernière connexion</label><span>{user.derniere_connexion ? date(user.derniere_connexion) : "-"}</span></div>
-              <div><label>Plateforme</label><span>{user.plateforme?.nom ?? "-"}</span></div>
+              <div><label>{t("client")}</label><span>{user.plateforme?.nom ?? "-"}</span></div>
               <div><label>Statut</label><span>{user.statut ?? "actif"}</span></div>
             </div>
           </Panel>
@@ -1715,44 +1779,58 @@ export default function Home() {
     }
 
     return <>
-      <PageTitle title="Paramètres" subtitle="Configuration globale de KOUECONSOLIDATED." />
-      <Panel title={t("platformLogo")}>
-        <label
-          className="logo-dropzone"
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={(event) => {
-            event.preventDefault();
-            const file = event.dataTransfer.files[0];
-            if (!file || !file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
-            setPlatformImage(file);
-            setPlatformImagePreview(URL.createObjectURL(file));
-          }}
-        >
-          <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (!file || !file.type.match(/^image\/(jpeg|png|webp)$/) || file.size > 2 * 1024 * 1024) return;
-            setPlatformImage(file);
-            setPlatformImagePreview(URL.createObjectURL(file));
-          }} />
-          <span className="logo-dropzone-preview">
-            {platformImagePreview ? <img src={platformImagePreview} alt={t("platformLogo")} /> : <span aria-hidden="true">+</span>}
-          </span>
-          <span><strong>{t("platformLogo")}</strong><small>{t("dropLogo")}</small></span>
-        </label>
-        <div className="action-row"><button className="btn primary" type="button" onClick={() => void savePlatform()}>{t("save")}</button></div>
-      </Panel>
-      <Panel title="Paramètres">
-        <form className="settings-form" onSubmit={submitParametres}>
-          {parametres.map((p) => (
-            <div className="settings-row" key={p.cle}>
-              <strong>{p.cle}</strong>
-              <input name={`valeur:${p.cle}`} defaultValue={p.valeur ?? ""} />
-              <input name={`description:${p.cle}`} defaultValue={p.description ?? ""} />
-            </div>
-          ))}
-          <button className="btn primary">Enregistrer les paramètres</button>
-        </form>
-      </Panel>
+      <PageTitle title={t("settings")} subtitle={t("platformSettingsSubtitle")} />
+      <div className="platform-settings-layout">
+        <div className="platform-settings-main">
+          <Panel title={t("platformSettings")}>
+            {can("gerer-les-plateformes") ? <form className="info-form" onSubmit={(event) => { event.preventDefault(); void savePlatform(); }}>
+              <div className="field-grid">
+                <label className="field-group"><span>{t("name")}</span><input value={platformForm.nom} onChange={(event) => setPlatformForm((prev) => ({ ...prev, nom: event.target.value }))} /></label>
+                <label className="field-group"><span>{t("slug")}</span><input value={platformForm.slug} onChange={(event) => setPlatformForm((prev) => ({ ...prev, slug: event.target.value }))} /></label>
+                <label className="field-group"><span>{t("email")}</span><input type="email" value={platformForm.email_contact} onChange={(event) => setPlatformForm((prev) => ({ ...prev, email_contact: event.target.value }))} /></label>
+                <label className="field-group"><span>{t("phone")}</span><input value={platformForm.telephone_contact} onChange={(event) => setPlatformForm((prev) => ({ ...prev, telephone_contact: event.target.value }))} /></label>
+                <label className="field-group full"><span>{t("address")}</span><input value={platformForm.adresse} onChange={(event) => setPlatformForm((prev) => ({ ...prev, adresse: event.target.value }))} /></label>
+              </div>
+              <div className="action-row">
+                <button className="btn primary user-save-button" type="submit" disabled={platformSaving || isDisconnected} aria-busy={platformSaving}>
+                  {platformSaving && <span className="user-save-spinner" aria-hidden="true" />}{platformSaving ? t("userSaving") : t("save")}
+                </button>
+              </div>
+            </form> : <div className="info-list"><div><label>{t("platform")}</label><span>{user.plateforme?.nom ?? "-"}</span></div><div><label>{t("name")}</label><span>{t("permissionDenied")}</span></div></div>}
+          </Panel>
+
+          <Panel title={t("settings")}>
+            {can("gerer-les-parametres") ? <form className="settings-form" onSubmit={submitParametres}>
+              {parametres.length ? parametres.map((p) => (
+                <label className="platform-setting-field" key={p.cle}>
+                  <span>{p.description || p.cle}</span>
+                  <input name={`valeur:${p.cle}`} defaultValue={p.valeur ?? ""} />
+                </label>
+              )) : <p className="settings-empty">{t("noPlatformSettings")}</p>}
+              <button className="btn primary user-save-button" disabled={settingsSaving || isDisconnected} aria-busy={settingsSaving}>
+                {settingsSaving && <span className="user-save-spinner" aria-hidden="true" />}{settingsSaving ? t("userSaving") : t("saveSettings")}
+              </button>
+            </form> : <p className="settings-empty">{t("permissionDenied")}</p>}
+          </Panel>
+        </div>
+
+        <Panel title={t("platformLogo")}>
+          <label className={`platform-logo-card${platformLogoSaving ? " is-saving" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) void uploadPlatformLogo(file); }}>
+            <input type="file" accept="image/*" disabled={!can("gerer-les-plateformes") || platformLogoSaving || isDisconnected} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadPlatformLogo(file); event.currentTarget.value = ""; }} />
+            <span className="platform-logo-preview">
+              {platformImagePreview ? <img src={platformImageUrl(platformImagePreview)} alt={t("platformLogo")} /> : <span className="platform-logo-default" aria-label="KOUE">K</span>}
+              {platformLogoSaving && <span className="platform-logo-saving"><span className="user-save-spinner" /></span>}
+            </span>
+            <strong>{platformImagePreview ? t("changeLogo") : t("addLogo")}</strong>
+            <small>{t("dropLogo")}</small>
+          </label>
+          {platformImagePreview && can("gerer-les-plateformes") && <button className="btn danger platform-logo-remove" type="button" disabled={platformLogoSaving || isDisconnected} onClick={() => void removePlatformLogo()}>{t("removeLogo")}</button>}
+          <div className="platform-settings-summary">
+            <div><span>{t("platform")}</span><strong>{user.plateforme?.nom ?? "-"}</strong></div>
+            <div><span>{t("role")}</span><strong>{user.role?.nom ?? "-"}</strong></div>
+          </div>
+        </Panel>
+      </div>
     </>;
   }
 }

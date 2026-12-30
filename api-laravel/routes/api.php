@@ -25,6 +25,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::post('connexion', [AuthController::class, 'connexion'])->middleware('throttle:5,1');
+    Route::get('storage/logos/{plateforme}/{filename}', [PlateformeController::class, 'afficherLogo'])
+        ->where(['plateforme' => '[0-9]+', 'filename' => '[A-Za-z0-9][A-Za-z0-9._-]*']);
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('moi', [AuthController::class, 'moi']);
@@ -71,9 +73,12 @@ Route::prefix('v1')->group(function () {
         Route::post('rapports/figer', [RapportController::class, 'figer'])->middleware('permission:figer-les-rapports');
 
         Route::get('plateformes', [PlateformeController::class, 'index'])->middleware('permission:voir-plateformes|gerer-les-plateformes');
+        Route::get('plateformes/{plateforme}', [PlateformeController::class, 'show'])->middleware('permission:voir-plateformes|gerer-les-plateformes');
         Route::post('plateformes', [PlateformeController::class, 'store'])->middleware('permission:gerer-les-plateformes');
         Route::put('plateformes/{plateforme}', [PlateformeController::class, 'update'])->middleware('permission:gerer-les-plateformes');
         Route::patch('plateformes/{plateforme}', [PlateformeController::class, 'update'])->middleware('permission:gerer-les-plateformes');
+        Route::post('plateformes/{plateforme}/logo', [PlateformeController::class, 'enregistrerLogo'])->middleware('permission:gerer-les-plateformes');
+        Route::delete('plateformes/{plateforme}/logo', [PlateformeController::class, 'supprimerLogo'])->middleware('permission:gerer-les-plateformes');
         Route::delete('plateformes/{plateforme}', [PlateformeController::class, 'destroy'])->middleware('permission:gerer-les-plateformes');
         Route::patch('plateformes/{plateforme}/statut', [PlateformeController::class, 'changerStatut'])->middleware('permission:gerer-les-plateformes');
 

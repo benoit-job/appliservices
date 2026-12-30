@@ -23,7 +23,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { MultiSelect } from "react-native-element-dropdown";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
-import { ApiError, api, checkApiConnectivity, clearToken, getToken, login, setToken } from "./src/api/client";
+import { ApiError, api, checkApiConnectivity, clearToken, getToken, login, resolveApiAssetUrl, setToken } from "./src/api/client";
 import { ChartFiltersBar } from "./src/components/ChartFilters";
 import { ChartGrid } from "./src/components/ChartPanel";
 import { ThemePicker } from "./src/components/ThemePicker";
@@ -220,6 +220,9 @@ export default function App() {
   const [editingPlatform, setEditingPlatform] = useState(false);
   const [profileForm, setProfileForm] = useState({ nom: "", email: "", telephone: "", statut: "actif" });
   const [platformForm, setPlatformForm] = useState({ nom: "", slug: "", email_contact: "", telephone_contact: "", adresse: "", imageUri: "" });
+  const [platformSaving, setPlatformSaving] = useState(false);
+  const [platformLogoSaving, setPlatformLogoSaving] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [dashboard, setDashboard] = useState<Dashboard>({});
   const [vueEnsemble, setVueEnsemble] = useState<Graphique[]>([]);
   const [chartFilters, setChartFilters] = useState<ChartFilters>(defaultChartFilters);
@@ -530,7 +533,9 @@ export default function App() {
   }
 
   async function savePlatform() {
-    if (!user?.plateforme?.id) return;
+    if (!user?.plateforme?.id || !can("gerer-les-plateformes")) return;
+    if (isDisconnected) { Alert.alert(t("offline"), t("connectionOffline")); return; }
+    setPlatformSaving(true);
 
     const payload = new FormData();
     payload.append("nom", platformForm.nom);
@@ -541,19 +546,61 @@ export default function App() {
     payload.append("statut", user.plateforme.statut ?? "actif");
     payload.append("limite_utilisateurs", String(user.plateforme.limite_utilisateurs ?? 10));
     payload.append("limite_activites", String(user.plateforme.limite_activites ?? 25));
-    if (platformForm.imageUri) {
-      payload.append("image", { uri: platformForm.imageUri, name: "plateforme-logo.jpg", type: "image/jpeg" } as unknown as Blob);
-    }
+    try {
+      await api(`plateformes/${user.plateforme.id}`, { method: "POST", body: payload, headers: { "X-HTTP-Method-Override": "PUT" } });
+      const me = await api<{ utilisateur: User }>("moi");
+      setOfflineQueueOwner(me.utilisateur.id);
+      setUserState(me.utilisateur);
+      setEditingPlatform(false);
+      showToast(t("platformSaved"));
+      Alert.alert(t("saved"), t("platformSaved"));
+    } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
+    finally { setPlatformSaving(false); }
+  }
 
-    await api(`plateformes/${user.plateforme.id}`, {
-      method: "POST",
-      body: payload,
-      headers: { "X-HTTP-Method-Override": "PUT" },
-    });
-    const me = await api<{ utilisateur: User }>("moi");
-    setOfflineQueueOwner(me.utilisateur.id);
-    setUserState(me.utilisateur);
-    setEditingPlatform(false);
+  async function uploadPlatformLogo(uri: string, asset?: ImagePicker.ImagePickerAsset) {
+    if (!user?.plateforme?.id || !can("gerer-les-plateformes")) { Alert.alert(t("permissionDenied")); return; }
+    if (isDisconnected) { Alert.alert(t("offline"), t("connectionOffline")); return; }
+    if (asset?.fileSize && asset.fileSize > 8 * 1024 * 1024) { Alert.alert(t("error"), t("dropLogo")); return; }
+    setPlatformLogoSaving(true);
+    setPlatformForm((prev) => ({ ...prev, imageUri: uri }));
+    const extension = asset?.fileName?.split(".").pop()?.toLowerCase();
+    const mimeByExtension: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif", avif: "image/avif" };
+    const allowedMimes = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif"];
+    const mime = asset?.mimeType && allowedMimes.includes(asset.mimeType) ? asset.mimeType : mimeByExtension[extension ?? ""];
+    if (!mime) { setPlatformLogoSaving(false); setPlatformForm((prev) => ({ ...prev, imageUri: user.plateforme?.image_url ?? "" })); Alert.alert(t("error"), t("dropLogo")); return; }
+    const ext = mime.split("/")[1] === "jpeg" ? "jpg" : mime.split("/")[1];
+    const payload = new FormData();
+    payload.append("image", { uri, name: `plateforme-logo.${ext}`, type: mime } as unknown as Blob);
+    try {
+      await api(`plateformes/${user.plateforme.id}/logo`, { method: "POST", body: payload });
+      const me = await api<{ utilisateur: User }>("moi");
+      setUserState(me.utilisateur);
+      setPlatformForm((prev) => ({ ...prev, imageUri: me.utilisateur.plateforme?.image_url ?? "" }));
+      showToast(t("logoSaved"));
+    } catch (error) {
+      setPlatformForm((prev) => ({ ...prev, imageUri: user.plateforme?.image_url ?? "" }));
+      Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed"));
+    } finally { setPlatformLogoSaving(false); }
+  }
+
+  function removePlatformLogo() {
+    if (!user?.plateforme?.id || !can("gerer-les-plateformes")) return;
+    if (isDisconnected) { Alert.alert(t("offline"), t("connectionOffline")); return; }
+    Alert.alert(t("removeLogoTitle"), t("removeLogoText"), [
+      { text: t("cancel"), style: "cancel" },
+      { text: t("removeLogo"), style: "destructive", onPress: async () => {
+        setPlatformLogoSaving(true);
+        try {
+          await api(`plateformes/${user.plateforme!.id}/logo`, { method: "DELETE" });
+          const me = await api<{ utilisateur: User }>("moi");
+          setUserState(me.utilisateur);
+          setPlatformForm((prev) => ({ ...prev, imageUri: "" }));
+          showToast(t("logoRemoved"));
+        } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
+        finally { setPlatformLogoSaving(false); }
+      } },
+    ]);
   }
 
   async function openRoute(nextRoute: RouteKey) {
@@ -563,6 +610,11 @@ export default function App() {
     setUsersMenuOpen(false);
     setRefreshing(true);
     try {
+      if ((nextRoute === "info-plateforme" || nextRoute === "infos") && user?.plateforme?.id) {
+        const response = await api<{ donnees: NonNullable<User["plateforme"]> }>(`plateformes/${user.plateforme.id}`);
+        const updatedUser = { ...user, plateforme: response.donnees };
+        setUserState(updatedUser);
+      }
       if (nextRoute === "tableau-bord") setDashboard(await api<Dashboard>("tableau-bord"));
       if (nextRoute === "vue-ensemble") {
         const response = await api<{ graphiques: Graphique[]; filtres: ChartFilters }>(`graphiques/vue-ensemble?${filtersToQuery(chartFilters)}`);
@@ -611,6 +663,24 @@ export default function App() {
     } finally {
       setRefreshing(false);
     }
+  }
+
+  async function refreshCurrentPage() {
+    if (refreshing || !user) return;
+    if (isDisconnected) { Alert.alert(t("offline"), t("connectionOffline")); return; }
+    setRefreshing(true);
+    let loaded = false;
+    try {
+      const response = await api<{ utilisateur: User }>("moi");
+      setUserState(response.utilisateur);
+      setOfflineQueueOwner(response.utilisateur.id);
+      loaded = true;
+    } catch (error) {
+      Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed"));
+    } finally {
+      setRefreshing(false);
+    }
+    if (loaded) await openRoute(route);
   }
 
   async function submitTransactionRapide(type: "revenu" | "decaissement") {
@@ -1098,14 +1168,22 @@ export default function App() {
   }
 
   async function submitParametresMobile() {
+    if (!can("gerer-les-parametres")) { Alert.alert(t("permissionDenied")); return; }
+    if (isDisconnected) { Alert.alert(t("offline"), t("connectionOffline")); return; }
+    setSettingsSaving(true);
     const payload = parametres.map((parametre) => ({
       cle: parametre.cle,
       valeur: paramDrafts[parametre.cle] ?? parametre.valeur ?? "",
       description: parametre.description ?? "",
     }));
-    const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
-    setParametres(response.donnees);
-    setParamDrafts(Object.fromEntries(response.donnees.map((item) => [item.cle, item.valeur ?? ""])));
+    try {
+      const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
+      setParametres(response.donnees);
+      setParamDrafts(Object.fromEntries(response.donnees.map((item) => [item.cle, item.valeur ?? ""])));
+      showToast(t("settingsSaved"));
+      Alert.alert(t("saved"), t("settingsSaved"));
+    } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
+    finally { setSettingsSaving(false); }
   }
 
   async function marquerNotificationLue(notificationId: number) {
@@ -1468,7 +1546,7 @@ export default function App() {
               <View style={styles.headerSearchField}>
                 <View style={styles.headerSearchLogo}>
                   {user?.plateforme?.image_url
-                    ? <Image source={{ uri: user.plateforme.image_url }} style={styles.headerSearchLogoImage} resizeMode="cover" />
+                    ? <Image source={{ uri: resolveApiAssetUrl(user.plateforme.image_url) }} style={styles.headerSearchLogoImage} resizeMode="cover" />
                     : <Text style={styles.headerSearchLogoFallback}>K</Text>}
                 </View>
                 <TextInput
@@ -1568,7 +1646,7 @@ export default function App() {
                       return;
                     }
                     if (key === "infos") {
-                      setRoute("infos");
+                      void openRoute("info-plateforme");
                       return;
                     }
                     void openRoute(key);
@@ -1602,7 +1680,7 @@ export default function App() {
                     <View style={{ position: "absolute", top: 40, left: 10, width: 200, backgroundColor: colors.surface, borderRadius: 8, padding: 8, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 10, elevation: 10, zIndex: 1000, borderWidth: 1, borderColor: colors.line }}>
                       <Pressable
                         style={{ padding: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}
-                        onPress={() => { setRoute("info-plateforme"); setMenuOpen(false); }}
+                        onPress={() => { void openRoute("info-plateforme"); }}
                       >
                         <Text style={{ color: route === "info-plateforme" ? colors.blue : colors.muted, fontWeight: "600" }}>{t("platform")}</Text>
                       </Pressable>
@@ -1640,7 +1718,7 @@ export default function App() {
           onSelect={changeTheme}
           onSelectFont={changeFont}
           onLanguageChange={changeLanguage}
-          onRefresh={() => { setThemePickerOpen(false); void openRoute(route); }}
+          onRefresh={() => { setThemePickerOpen(false); void refreshCurrentPage(); }}
           refreshing={refreshing}
         />
         {toast && (
@@ -2201,14 +2279,14 @@ export default function App() {
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
               <View style={{ width: 92, height: 92, borderRadius: 20, backgroundColor: colors.accentBg, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
                 {plateforme.image_url ? (
-                  <Image source={{ uri: plateforme.image_url }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                  <Image source={{ uri: resolveApiAssetUrl(plateforme.image_url) }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
                 ) : (
-                  <Text style={{ fontSize: 32 }}>🏢</Text>
+                  <Text style={{ color: colors.blue, fontSize: 42, fontWeight: "900" }}>K</Text>
                 )}
               </View>
-              <Pressable style={styles.secondary} onPress={() => setEditingPlatform((value) => !value)}>
+              {can("gerer-les-plateformes") && <Pressable style={styles.secondary} onPress={() => setEditingPlatform((value) => !value)}>
                 <Text style={styles.secondaryText}>{editingPlatform ? t("cancel") : t("edit")}</Text>
-              </Pressable>
+              </Pressable>}
             </View>
 
             {!editingPlatform ? (
@@ -2231,18 +2309,21 @@ export default function App() {
                 <Pressable
                   style={{ borderWidth: 1, borderStyle: "dashed", borderColor: colors.blue, borderRadius: 10, padding: 16, alignItems: "center", gap: 8, backgroundColor: colors.primaryLight }}
                   onPress={async () => {
+                    if (!can("gerer-les-plateformes") || isDisconnected || platformLogoSaving) return;
                     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
                     if (!permission.granted) return;
-                    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.85 });
-                    if (!result.canceled && result.assets[0]) setPlatformForm((prev) => ({ ...prev, imageUri: result.assets[0].uri }));
+                    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.7, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible });
+                    if (!result.canceled && result.assets[0]) await uploadPlatformLogo(result.assets[0].uri, result.assets[0]);
                   }}
                 >
-                  {platformForm.imageUri ? <Image source={{ uri: platformForm.imageUri }} style={{ width: 76, height: 76, borderRadius: 12 }} /> : <Text style={{ color: colors.blue, fontSize: 28 }}>+</Text>}
+                  {platformForm.imageUri ? <Image source={{ uri: resolveApiAssetUrl(platformForm.imageUri) }} style={{ width: 76, height: 76, borderRadius: 12 }} /> : <Text style={{ color: colors.blue, fontSize: 42, fontWeight: "900" }}>K</Text>}
+                  {platformLogoSaving && <ActivityIndicator color={colors.blue} />}
                   <Text style={{ color: colors.text, fontWeight: "700" }}>{t("platformLogo")}</Text>
-                  <Text style={{ color: colors.muted, fontSize: 12 }}>{t("dropLogo")}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>{can("gerer-les-plateformes") ? t(platformForm.imageUri ? "changeLogo" : "addLogo") : t("dropLogo")}</Text>
                 </Pressable>
-                <Pressable style={styles.primary} onPress={() => void savePlatform()}>
-                  <Text style={styles.primaryText}>{t("save")}</Text>
+                {!!plateforme.image_url && can("gerer-les-plateformes") && <Pressable style={styles.secondary} onPress={removePlatformLogo} disabled={platformLogoSaving || isDisconnected}><Text style={styles.secondaryText}>{t("removeLogo")}</Text></Pressable>}
+                <Pressable style={styles.primary} onPress={() => void savePlatform()} disabled={platformSaving || isDisconnected || !can("gerer-les-plateformes")}>
+                  {platformSaving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>{t("save")}</Text>}
                 </Pressable>
               </>
             )}
@@ -2292,11 +2373,34 @@ export default function App() {
     return (
       <>
         <SectionTitle title={t("settings")} subtitle={t("settingsSubtitle")} />
+        <FormCard title={t("platformSettings")}>
+          <Pressable
+            style={{ minHeight: 150, borderRadius: 18, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 10, padding: 18 }}
+            disabled={!can("gerer-les-plateformes") || isDisconnected || platformLogoSaving}
+            onPress={async () => {
+              const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+              if (!permission.granted) { Alert.alert(t("permissionDenied")); return; }
+              const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.7, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible });
+              if (!result.canceled && result.assets[0]) await uploadPlatformLogo(result.assets[0].uri, result.assets[0]);
+            }}
+          >
+            {platformForm.imageUri ? <Image source={{ uri: resolveApiAssetUrl(platformForm.imageUri) }} style={{ width: 72, height: 72, borderRadius: 18 }} /> : <View style={{ width: 72, height: 72, borderRadius: 18, backgroundColor: colors.primaryLight, alignItems: "center", justifyContent: "center" }}><Text style={{ color: colors.blue, fontSize: 40, fontWeight: "900" }}>K</Text></View>}
+            {platformLogoSaving ? <ActivityIndicator color={colors.blue} /> : <Text style={{ color: colors.text, fontWeight: "700" }}>{t(platformForm.imageUri ? "changeLogo" : "addLogo")}</Text>}
+            <Text style={{ color: colors.muted, fontSize: 12 }}>{t("dropLogo")}</Text>
+          </Pressable>
+          {!!user?.plateforme?.image_url && can("gerer-les-plateformes") && <Pressable style={styles.secondary} onPress={removePlatformLogo} disabled={platformLogoSaving || isDisconnected}><Text style={styles.secondaryText}>{t("removeLogo")}</Text></Pressable>}
+          <Field label={t("name")} value={platformForm.nom} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, nom: value }))} editable={can("gerer-les-plateformes")} />
+          <Field label={t("slug")} value={platformForm.slug} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, slug: value }))} editable={can("gerer-les-plateformes")} />
+          <Field label={t("email")} value={platformForm.email_contact} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, email_contact: value }))} editable={can("gerer-les-plateformes")} keyboardType="email-address" autoCapitalize="none" />
+          <Field label={t("phone")} value={platformForm.telephone_contact} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, telephone_contact: value }))} editable={can("gerer-les-plateformes")} keyboardType="phone-pad" />
+          <Field label={t("address")} value={platformForm.adresse} onChangeText={(value) => setPlatformForm((prev) => ({ ...prev, adresse: value }))} editable={can("gerer-les-plateformes")} />
+          {can("gerer-les-plateformes") && <Pressable style={styles.primary} onPress={() => void savePlatform()} disabled={platformSaving || isDisconnected}>{platformSaving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>{t("save")}</Text>}</Pressable>}
+        </FormCard>
         <FormCard title={t("settings")}>
           {parametres.map((item) => (
-            <Field key={item.cle} label={item.cle} value={paramDrafts[item.cle] ?? item.valeur ?? ""} onChangeText={(value) => setParamDrafts((drafts) => ({ ...drafts, [item.cle]: value }))} placeholder={item.description ?? ""} />
+            <Field key={item.cle} label={item.cle} value={paramDrafts[item.cle] ?? item.valeur ?? ""} editable={can("gerer-les-parametres")} onChangeText={(value) => setParamDrafts((drafts) => ({ ...drafts, [item.cle]: value }))} placeholder={item.description ?? ""} />
           ))}
-          <Pressable style={styles.primary} onPress={() => void submitParametresMobile()}><Text style={styles.primaryText}>{t("saveSettings")}</Text></Pressable>
+          {can("gerer-les-parametres") && <Pressable style={styles.primary} onPress={() => void submitParametresMobile()} disabled={settingsSaving || isDisconnected}>{settingsSaving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>{t("saveSettings")}</Text>}</Pressable>}
         </FormCard>
       </>
     );

@@ -7,6 +7,7 @@ use App\Models\ArticleInventaire;
 use App\Models\CategorieTransaction;
 use App\Models\EcheanceVersement;
 use App\Models\Parametre;
+use App\Models\ParametrePlateforme;
 use App\Models\Transaction;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
@@ -507,6 +508,12 @@ class ChartDataService
 
     private function devise(): string
     {
+        $plateformeId = auth()->user()?->plateforme_id;
+        if ($plateformeId) {
+            $devise = ParametrePlateforme::where('plateforme_id', $plateformeId)->where('cle', 'devise')->value('valeur');
+            if ($devise) return $devise;
+        }
+
         return Parametre::where('cle', 'devise')->value('valeur') ?? 'FCFA';
     }
 }

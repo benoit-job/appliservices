@@ -14,6 +14,56 @@
   --app-font: Arial, Helvetica, sans-serif;
 }
 
+.platform-settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(250px, 0.85fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.platform-settings-main { display: grid; gap: 18px; min-width: 0; }
+.platform-setting-field { display: grid; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 750; }
+.platform-setting-field input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+.settings-empty { margin: 0; padding: 14px; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); background: var(--bg); }
+
+.platform-logo-card {
+  position: relative;
+  min-height: 250px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  color: var(--text);
+  background: var(--bg);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
+}
+.platform-logo-card:hover { border-color: var(--blue); background: var(--surface); transform: translateY(-1px); }
+.platform-logo-card input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.platform-logo-preview { position: relative; width: 112px; height: 112px; overflow: hidden; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 26px; background: var(--surface); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.1); }
+.platform-logo-preview img { width: 100%; height: 100%; object-fit: cover; }
+.platform-logo-default { display: grid; place-items: center; width: 100%; height: 100%; color: var(--blue); background: var(--bg); font-size: 62px; font-weight: 950; letter-spacing: -5px; }
+.platform-logo-card strong { color: var(--text); font-size: 15px; }
+.platform-logo-card small { max-width: 230px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.platform-logo-saving { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(255, 255, 255, 0.7); }
+.platform-logo-remove { width: 100%; margin-top: 10px; border-color: var(--red); color: var(--red); }
+.platform-logo-remove:hover { background: color-mix(in srgb, var(--red) 8%, var(--surface)); }
+.platform-settings-summary { display: grid; gap: 10px; margin-top: 18px; padding: 14px; border-radius: 10px; background: var(--bg); }
+.platform-settings-summary div { display: flex; justify-content: space-between; gap: 12px; }
+.platform-settings-summary span { color: var(--muted); font-size: 12px; }
+.platform-settings-summary strong { color: var(--text); font-size: 12px; text-align: right; }
+.settings-form { display: grid; gap: 14px; }
+
+@media (max-width: 880px) {
+  .platform-settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .platform-logo-card { min-height: 210px; }
+}
+
 * {
   box-sizing: border-box;
 }

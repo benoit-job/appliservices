@@ -22,7 +22,7 @@ class KoueManagerSeeder extends Seeder
     public function run(): void
     {
         $permissionsBase = [
-            'Gérer les plateformes',
+            'Gérer les clients',
             'Gérer les utilisateurs',
             'Gérer les rôles et permissions',
             'Gérer les types d\'activités',
@@ -35,19 +35,20 @@ class KoueManagerSeeder extends Seeder
         ];
 
         foreach ($permissionsBase as $permNom) {
+            $permSlug = $permNom === 'Gérer les clients' ? 'gerer-les-plateformes' : Str::slug($permNom);
             Permission::updateOrCreate(
-                ['slug' => Str::slug($permNom)],
+                ['slug' => $permSlug],
                 ['nom' => $permNom]
             );
         }
 
         $allPermissions = Permission::all()->pluck('id');
         $roles = [
-            ['id' => 1, 'nom' => 'Propriétaire', 'slug' => 'proprietaire', 'description' => 'Accès complet à la plateforme'],
+            ['id' => 1, 'nom' => 'Propriétaire', 'slug' => 'proprietaire', 'description' => 'Accès complet au client'],
             ['id' => 2, 'nom' => 'Gestionnaire', 'slug' => 'gestionnaire', 'description' => 'Gestion quotidienne et validation'],
             ['id' => 3, 'nom' => 'Gérant d’activité', 'slug' => 'gerant', 'description' => 'Saisie limitée aux activités assignées'],
             ['id' => 4, 'nom' => 'Comptable / Auditeur', 'slug' => 'auditeur', 'description' => 'Lecture des données financières'],
-            ['id' => 5, 'nom' => 'Super-admin plateformes', 'slug' => 'super-admin-plateformes', 'description' => 'Gestion des plateformes KOUECONSOLIDATED'],
+            ['id' => 5, 'nom' => 'Super-admin clients', 'slug' => 'super-admin-plateformes', 'description' => 'Gestion des clients KOUECONSOLIDATED'],
         ];
 
         foreach ($roles as $roleData) {
