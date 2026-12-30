@@ -1089,7 +1089,12 @@ export default function Home() {
         <section className="main-area">
           <header className="topbar">
             <button className="icon-button menu-button" type="button" onClick={toggleNavigation} aria-label="Ouvrir ou fermer le menu" aria-expanded={mobileMenuOpen || !sidebarCollapsed}>☰</button>
-            <label className="search">⌕<input placeholder="Search in Koue Manager" /></label>
+            <label className="search platform-search">
+              <span className="platform-search-logo" aria-hidden="true">
+                {user?.plateforme?.image_url ? <img src={user.plateforme.image_url} alt="" /> : <span>K</span>}
+              </span>
+              <input placeholder={t("search")} aria-label={t("search")} />
+            </label>
             <div className="top-actions">
               <button className={`icon-button refresh-button${loading ? " is-refreshing" : ""}`} type="button" onClick={() => void chargerRoute(route)} disabled={loading} title={t("refresh")} aria-label={t("refresh")}>
                 <svg className="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2" /></svg>

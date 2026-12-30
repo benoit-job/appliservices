@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   AppState,
   Animated,
+  Easing,
   Image,
   Pressable,
   Platform,
@@ -161,6 +162,8 @@ export default function App() {
   const [user, setUserState] = useState<User | null>(null);
   const [route, setRoute] = useState<RouteKey>("tableau-bord");
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuProgress = useRef(new Animated.Value(0)).current;
+  const menuIconProgress = useRef(new Animated.Value(0)).current;
   const [usersMenuOpen, setUsersMenuOpen] = useState(false);
   
   const [lang, setLang] = useState<Language>("fr");
@@ -328,6 +331,11 @@ export default function App() {
   const [searchRole, setSearchRole] = useState("");
   const [searchPermission, setSearchPermission] = useState("");
   const [searchUser, setSearchUser] = useState("");
+  const [headerSearch, setHeaderSearch] = useState("");
+  const [headerSearchFocused, setHeaderSearchFocused] = useState(false);
+  const headerSearchResults = headerSearch.trim()
+    ? routes.filter(([key, label]) => canOpenRoute(key) && t(label).toLocaleLowerCase().includes(headerSearch.trim().toLocaleLowerCase())).slice(0, 5)
+    : [];
   const themed = (node: React.ReactNode) => (
     <GlobalTypography fontId={fontId}>
       <AppThemeContext.Provider value={{ styles, colors }}>
@@ -358,6 +366,13 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, []);
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(menuProgress, { toValue: menuOpen ? 1 : 0, duration: menuOpen ? 300 : 220, easing: menuOpen ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic), useNativeDriver: true }),
+      Animated.spring(menuIconProgress, { toValue: menuOpen ? 1 : 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+    ]).start();
+  }, [menuOpen, menuProgress, menuIconProgress]);
 
   useEffect(() => {
     if (!ready || !user || isDisconnected) return;
@@ -1431,16 +1446,50 @@ export default function App() {
       <View style={styles.appContainer}>
         <View style={styles.appHeader}>
           <View style={styles.headerLeft}>
-            <Pressable style={styles.menuToggle} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setMenuOpen((value) => !value); }} accessibilityLabel={t("openMenu")}>
-              <View style={styles.menuBar} />
-              <View style={styles.menuBar} />
-              <View style={styles.menuBar} />
-            </Pressable>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.brand}>KOUE MANAGER</Text>
-                <Text style={styles.muted} numberOfLines={1} ellipsizeMode="tail">{t(routeLabelKey(route))} - {user?.nom}</Text>
+            <Pressable style={styles.menuToggle} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); setMenuOpen((value) => !value); }} accessibilityLabel={menuOpen ? t("close") : t("openMenu")} accessibilityRole="button" accessibilityState={{ expanded: menuOpen }}>
+              <View style={styles.menuIconCanvas}>
+                <Animated.View style={[styles.menuPanelMark, { opacity: menuIconProgress.interpolate({ inputRange: [0, 0.35, 0.65, 1], outputRange: [1, 1, 0, 0] }), transform: [{ scaleY: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.6] }) }] }]} />
+                <View style={styles.menuGlyphLines}>
+                  <Animated.View style={[styles.menuBar, { transform: [
+                    { translateX: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [0, -2] }) },
+                    { translateY: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) },
+                    { rotate: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "-45deg"] }) },
+                  ] }]} />
+                  <Animated.View style={[styles.menuBar, { opacity: menuIconProgress.interpolate({ inputRange: [0, 0.4, 0.75, 1], outputRange: [1, 1, 0, 0] }), transform: [{ translateX: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 5] }) }, { scaleX: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.3] }) }] }]} />
+                  <Animated.View style={[styles.menuBar, { transform: [
+                    { translateX: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [0, -2] }) },
+                    { translateY: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }) },
+                    { rotate: menuIconProgress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "45deg"] }) },
+                  ] }]} />
+                </View>
               </View>
+            </Pressable>
+            <View style={styles.headerSearchWrap}>
+              <View style={styles.headerSearchField}>
+                <View style={styles.headerSearchLogo}>
+                  {user?.plateforme?.image_url
+                    ? <Image source={{ uri: user.plateforme.image_url }} style={styles.headerSearchLogoImage} resizeMode="cover" />
+                    : <Text style={styles.headerSearchLogoFallback}>K</Text>}
+                </View>
+                <TextInput
+                  style={styles.headerSearchInput}
+                  placeholder={t("search")}
+                  placeholderTextColor={colors.muted}
+                  value={headerSearch}
+                  onChangeText={setHeaderSearch}
+                  onFocus={() => setHeaderSearchFocused(true)}
+                  onSubmitEditing={() => {
+                    const result = headerSearchResults[0];
+                    if (result) { void openRoute(result[0]); setHeaderSearch(""); setHeaderSearchFocused(false); }
+                  }}
+                  returnKeyType="search"
+                  accessibilityLabel={t("search")}
+                />
+                {headerSearch.length > 0 && <Pressable style={styles.headerSearchClear} onPress={() => setHeaderSearch("")} accessibilityLabel={t("clearSearch")}><Text style={styles.headerSearchClearText}>×</Text></Pressable>}
+              </View>
+              {headerSearchFocused && headerSearch.trim().length > 0 && <View style={styles.headerSearchResults}>
+                {headerSearchResults.length > 0 ? headerSearchResults.map(([key, label]) => <Pressable key={key} style={styles.headerSearchResult} onPress={() => { void openRoute(key); setHeaderSearch(""); setHeaderSearchFocused(false); }}><Text style={styles.headerSearchResultText}>{t(label)}</Text><Text style={styles.headerSearchResultArrow}>›</Text></Pressable>) : <Text style={styles.headerSearchEmpty}>{t("noResults")}</Text>}
+              </View>}
             </View>
           </View>
           <View style={styles.headerActions}>
@@ -1499,9 +1548,13 @@ export default function App() {
         {(notifPopupOpen || userMenuOpen) && <Pressable style={styles.headerPopoverBackdrop} onPress={() => { setNotifPopupOpen(false); setUserMenuOpen(false); }} accessibilityLabel={t("close")} />}
 
         {menuOpen && (
-          <View style={[StyleSheet.absoluteFill, { zIndex: 999 }]}>
+          <View style={[StyleSheet.absoluteFill, { zIndex: 999 }]} pointerEvents="box-none">
             <Pressable style={styles.menuOverlay} onPress={() => setMenuOpen(false)} />
-            <View style={styles.menuWrap}>
+            <Animated.View style={[styles.menuWrap, { opacity: menuProgress, transform: [
+              { translateX: menuProgress.interpolate({ inputRange: [0, 0.68, 1], outputRange: [-340, 5, 0] }) },
+              { rotateY: menuProgress.interpolate({ inputRange: [0, 1], outputRange: ["9deg", "0deg"] }) },
+              { scale: menuProgress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) },
+            ] }]}>
               <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuList} keyboardShouldPersistTaps="handled">
               {routes.filter(([key]) => canOpenRoute(key)).map(([key, label]) => {
                 const isUsersRoot = key === "utilisateurs";
@@ -1568,7 +1621,7 @@ export default function App() {
                 <Text style={styles.menuFooterTitle}>KOUECONSOLIDATED</Text>
                 <Text style={styles.menuFooterSubtitle}>{t("loginKicker")}</Text>
               </View>
-            </View>
+            </Animated.View>
           </View>
         )}
 
@@ -2266,7 +2319,7 @@ export default function App() {
           <Text style={styles.inputLabel}>{t("transactionReceipt")}</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <Pressable disabled={recordSaving} style={styles.secondary} onPress={() => void choisirJustificatif()}><Text style={styles.secondaryText}>{transactionReceipt ? t("changeReceipt") : t("chooseReceipt")}</Text></Pressable>
-            {transactionReceipt && <Pressable accessibilityLabel={t("removeReceipt")} onPress={() => setTransactionReceipt(null)}><Text style={{ color: colors.danger }}>{t("removeReceipt")}</Text></Pressable>}
+            {transactionReceipt && <Pressable accessibilityLabel={t("removeReceipt")} onPress={() => setTransactionReceipt(null)}><Text style={{ color: colors.red }}>{t("removeReceipt")}</Text></Pressable>}
           </View>
           {transactionReceipt && <Text style={styles.receiptFileName} numberOfLines={1}>{transactionReceipt.name}</Text>}
         </View>
@@ -3074,36 +3127,56 @@ const styles = StyleSheet.create({
     transform: [{ rotate: "135deg" }],
   },
   menuToggle: {
-    width: 44,
-    height: 44,
-    borderRadius: 7,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
-    gap: 5,
     backgroundColor: "#eaf3ff",
     borderWidth: 1,
     borderColor: "#cfe4ff",
   },
-  menuBar: {
+  menuIconCanvas: {
     width: 22,
-    height: 3,
-    borderRadius: 3,
+    height: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+  },
+  menuPanelMark: {
+    width: 3,
+    height: 16,
+    borderRadius: 2,
+    backgroundColor: "#0757a6",
+  },
+  menuGlyphLines: {
+    height: 18,
+    width: 15,
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  menuBar: {
+    width: 14,
+    height: 2.5,
+    borderRadius: 2,
     backgroundColor: "#0757a6",
   },
   menuOverlay: {
     position: "absolute",
-    top: 0,
+    top: 68,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.35)",
+    backgroundColor: "rgba(0,0,0,0.24)",
     zIndex: 10,
   },
   menuWrap: {
     position: "absolute",
     top: 68,
     left: 0,
-    right: 0,
+    width: "82%",
+    maxWidth: 320,
     zIndex: 11,
     gap: 4,
     padding: 12,

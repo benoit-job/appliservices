@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { getTheme, themes, type ThemeColors, type ThemeId } from "../../themes";
-import { AppText as Text, fonts, type FontId } from "./GlobalTypography";
+import { AppText as Text, fonts, getNativeFontFamily, type FontId } from "./GlobalTypography";
 import { LanguageFlag } from "./LanguageFlag";
 import Svg, { Circle, Path } from "react-native-svg";
 import type { Language } from "../../translations";
@@ -141,7 +141,7 @@ export function ThemePicker({ loginMode = false, open, activeId, colors, fontId,
                   style={[styles.fontOption, fontId === font.id && styles.fontOptionActive]}
                   onPress={() => onSelectFont(font.id)}
                 >
-                  <Text style={[styles.fontLabel, font.nativeFamily ? { fontFamily: font.nativeFamily } : undefined]}>{t(font.nameKey)}</Text>
+                  <Text style={[styles.fontLabel, { fontFamily: getNativeFontFamily(font.id) }]}>{t(font.nameKey)}</Text>
                   {fontId === font.id && <Text style={styles.check}>✓</Text>}
                 </Pressable>
               ))}
