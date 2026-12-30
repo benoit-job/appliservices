@@ -40,6 +40,7 @@ type Resume = { activites: number; revenus: number; decaissements: number; resul
 type TypeActivite = { id: number; nom: string; slug?: string; frequence_versement: string; a_versement_recurrent: boolean; actif: boolean; activites_count?: number };
 type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string }; gerant?: { nom: string; email: string } };
 type Transaction = { id: number; activite_id?: number; categorie_id?: number; echeance_id?: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; note?: string; statut_validation?: string; activite?: { nom: string; code: string }; categorie?: { nom: string } };
+type ReceiptFile = { uri: string; name: string; type: string };
 type Echeance = { id: number; statut: string; debut_periode?: string; fin_periode?: string; montant_attendu: string | number; montant_paye: string | number; activite?: { code: string; nom: string } };
 type Article = { id: number; activite_id?: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; attributs?: Record<string, unknown>; activite?: { nom: string; code: string } };
 type NotificationItem = { id: number; titre: string; message: string; type_notification: string; lu: boolean };
@@ -68,6 +69,14 @@ const routes = [
 type RouteKey = (typeof routes)[number][0] | "roles" | "permissions" | "notifications" | "info-plateforme" | "info-compte";
 const linear = (value: number) => value;
 const today = () => new Date().toISOString().slice(0, 10);
+function transactionFormData(payload: Record<string, unknown>, receipt: ReceiptFile) {
+  const form = new FormData();
+  Object.entries(payload).forEach(([key, value]) => {
+    if (key !== "justificatif" && value !== undefined && value !== null) form.append(key, Array.isArray(value) ? value.join(",") : String(value));
+  });
+  form.append("justificatif", { uri: receipt.uri, name: receipt.name, type: receipt.type } as unknown as Blob);
+  return form;
+}
 const defaultTheme = getTheme(DEFAULT_THEME_ID);
 const defaultAppStyles = createAppStyles(defaultTheme.colors);
 const AppThemeContext = createContext<{ styles: AppStyles; colors: ThemeColors }>({
@@ -271,6 +280,7 @@ export default function App() {
     mode_paiement: "especes",
     note: "",
   });
+  const [transactionReceipt, setTransactionReceipt] = useState<ReceiptFile | null>(null);
   const [roleDraft, setRoleDraft] = useState<{ id?: number; nom: string; description: string; permissions: number[] } | null>(null);
   const [permissionDraft, setPermissionDraft] = useState<{ id?: number; nom: string; roles: number[] } | null>(null);
   const [articleDraft, setArticleDraft] = useState({
@@ -575,7 +585,8 @@ export default function App() {
       return;
     }
 
-    const payload = {
+    const receipt = transactionReceipt;
+    const payload: Record<string, unknown> = {
       activite_id: selectedActivityIds.length ? selectedActivityIds : [String(activite.id)],
       categorie_id: selectedCategoryIds.length ? selectedCategoryIds : [String(categorie.id)],
       type,
@@ -584,6 +595,7 @@ export default function App() {
       mode_paiement: selectedPaymentMethods,
       date_transaction: transactionDraft.date_transaction,
       note: transactionDraft.note || undefined,
+      justificatif: receipt ?? undefined,
     };
 
     const editingId = editingTransactionId;
@@ -594,6 +606,7 @@ export default function App() {
       setResolvingOperationId(null);
       setMontant("");
       setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
+      setTransactionReceipt(null);
       Alert.alert(t("offline"), t("operationQueued"));
       return;
     }
@@ -601,16 +614,18 @@ export default function App() {
 
     setRecordSaving(true);
     try {
+      if (editingId && receipt) payload._method = "PUT";
       await api(editingId ? `transactions/${editingId}` : "transactions", {
-        method: editingId ? "PUT" : "POST",
+        method: editingId && !receipt ? "PUT" : "POST",
         headers: editingId ? undefined : { "Idempotency-Key": operationId },
-        body: JSON.stringify(payload),
+        body: receipt ? transactionFormData(payload, receipt) : JSON.stringify(payload),
       });
       if (operationId) await removeQueuedOperation(operationId);
       setResolvingOperationId(null);
       setOfflineCount((await getQueue()).length);
       setMontant("");
       setTransactionDraft((draft) => ({ ...draft, montant: "", note: "" }));
+      setTransactionReceipt(null);
       setEditingTransactionId(null);
       showToast(t(editingId ? "transactionUpdated" : "transactionCreated"));
       try {
@@ -633,6 +648,25 @@ export default function App() {
       Alert.alert(t("offline"), t("operationQueued"));
     } finally {
       setRecordSaving(false);
+    }
+  }
+
+  async function choisirJustificatif() {
+    if (!can("saisir-des-transactions")) { Alert.alert(t("permissionDenied")); return; }
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) { Alert.alert(t("receiptPermissionTitle"), t("receiptPermissionText")); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.9 });
+    if (result.canceled || !result.assets[0]) return;
+    const asset = result.assets[0];
+    const mimeType = asset.mimeType ?? (asset.fileName?.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg");
+    if (asset.fileSize && asset.fileSize > 4 * 1024 * 1024) { Alert.alert(t("receiptTooLarge")); return; }
+    const name = asset.fileName || `justificatif-${Date.now()}.${mimeType === "image/png" ? "png" : "jpg"}`;
+    const persistentUri = `${FileSystem.documentDirectory}justificatif-${Date.now()}-${name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    try {
+      await FileSystem.copyAsync({ from: asset.uri, to: persistentUri });
+      setTransactionReceipt({ uri: persistentUri, name, type: mimeType });
+    } catch (error) {
+      Alert.alert(t("receiptSelectError"), error instanceof Error ? error.message : t("receiptSelectError"));
     }
   }
 
@@ -704,6 +738,7 @@ export default function App() {
 
   function modifierTransaction(item: Transaction) {
     setEditingTransactionId(item.id);
+    setTransactionReceipt(null);
     setTransactionDraft({ activite_id: String(item.activite_id ?? ""), categorie_id: String(item.categorie_id ?? ""), echeance_id: String(item.echeance_id ?? ""), montant: String(item.montant), date_transaction: item.date_transaction.slice(0, 10), mode_paiement: item.mode_paiement, note: item.note ?? "" });
   }
 
@@ -2161,10 +2196,18 @@ export default function App() {
         <Field label={t("date")} value={transactionDraft.date_transaction} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, date_transaction: value }))} placeholder="YYYY-MM-DD" />
         <ChoiceGroup label={t("payment")} items={paymentOptions} selected={transactionDraft.mode_paiement} onSelect={(value) => setTransactionDraft((draft) => ({ ...draft, mode_paiement: value }))} />
         <Field label={t("noteReceipt")} value={transactionDraft.note} onChangeText={(value) => setTransactionDraft((draft) => ({ ...draft, note: value }))} multiline />
-        <Pressable disabled={recordSaving || offlineMode} style={[styles.primary, (recordSaving || offlineMode) && { opacity: 0.65 }]} onPress={() => void submitTransactionRapide(type)}>
+        <View style={styles.receiptPicker}>
+          <Text style={styles.inputLabel}>{t("transactionReceipt")}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Pressable disabled={recordSaving} style={styles.secondary} onPress={() => void choisirJustificatif()}><Text style={styles.secondaryText}>{transactionReceipt ? t("changeReceipt") : t("chooseReceipt")}</Text></Pressable>
+            {transactionReceipt && <Pressable accessibilityLabel={t("removeReceipt")} onPress={() => setTransactionReceipt(null)}><Text style={{ color: colors.danger }}>{t("removeReceipt")}</Text></Pressable>}
+          </View>
+          {transactionReceipt && <Text style={styles.receiptFileName} numberOfLines={1}>{transactionReceipt.name}</Text>}
+        </View>
+        <Pressable disabled={recordSaving || (offlineMode && editingTransactionId !== null)} style={[styles.primary, (recordSaving || (offlineMode && editingTransactionId !== null)) && { opacity: 0.65 }]} onPress={() => void submitTransactionRapide(type)}>
           {recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingTransactionId ? t("saveChanges") : type === "revenu" ? t("saveInstallment") : t("saveExpense")}</Text>}
         </Pressable>
-        {editingTransactionId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingTransactionId(null); setTransactionDraft({ activite_id: "", categorie_id: "", echeance_id: "", montant: "", date_transaction: today(), mode_paiement: "especes", note: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
+        {editingTransactionId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingTransactionId(null); setTransactionReceipt(null); setTransactionDraft({ activite_id: "", categorie_id: "", echeance_id: "", montant: "", date_transaction: today(), mode_paiement: "especes", note: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
       </FormCard>
     );
   }

@@ -337,6 +337,8 @@ export function createAppStyles(c: ThemeColors) {
     title: { fontSize: 18, fontWeight: "800", color: c.text },
     formStack: { gap: 12 },
     field: { gap: 7 },
+    receiptPicker: { gap: 7, paddingVertical: 2 },
+    receiptFileName: { color: c.muted, fontSize: 12, maxWidth: "100%" },
     input: {
       minHeight: 46,
       borderWidth: 1,

@@ -97,10 +97,25 @@ export async function flushQueue(api: (path: string, options: RequestInit) => Pr
   for (const operation of queue) {
     if (operation.status === "conflict") continue;
     try {
+      const payload = operation.payload as Record<string, unknown> | null;
+      const receipt = payload && typeof payload === "object" ? payload.justificatif as { uri?: string; name?: string; type?: string } | undefined : undefined;
+      let body: BodyInit | undefined;
+      if (operation.method !== "DELETE") {
+        if (receipt?.uri && receipt.name && receipt.type) {
+          const form = new FormData();
+          Object.entries(payload ?? {}).forEach(([key, value]) => {
+            if (key !== "justificatif" && value !== undefined && value !== null) form.append(key, Array.isArray(value) ? value.join(",") : String(value));
+          });
+          form.append("justificatif", { uri: receipt.uri, name: receipt.name, type: receipt.type } as unknown as Blob);
+          body = form;
+        } else {
+          body = JSON.stringify(operation.payload);
+        }
+      }
       await api(operation.path, {
         method: operation.method,
         headers: { "Idempotency-Key": operation.id },
-        ...(operation.method === "DELETE" ? {} : { body: JSON.stringify(operation.payload) }),
+        ...(body === undefined ? {} : { body }),
       });
       remaining = remaining.filter((item) => item.id !== operation.id);
       synced += 1;

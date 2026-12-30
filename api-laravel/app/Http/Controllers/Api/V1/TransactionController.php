@@ -90,6 +90,9 @@ class TransactionController extends ApiController
         $avant = $transaction->toArray();
         $ancienEcheanceId = $transaction->echeance_id;
         $donnees = $this->validerDonnees($request);
+        if ($request->hasFile('justificatif')) {
+            $donnees['justificatif_path'] = $request->file('justificatif')->store('justificatifs', 'public');
+        }
         if ($transaction->statut_validation === 'en_attente' && $donnees['type'] !== 'decaissement') {
             return $this->erreur('Une dépense en attente ne peut pas être convertie en revenu avant sa validation.', 409);
         }
