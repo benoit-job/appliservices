@@ -28,18 +28,18 @@ class EcheanceVersementService
                 ->where('a_versement_recurrent', true)
                 ->whereIn('frequence_versement', ['journalier', 'hebdomadaire', 'mensuel']))
             ->each(function (Activite $activite) use ($date, &$creees, &$existantes, &$ignorees): void {
-                $type = $activite->typeActivite;
-                [$debut, $fin] = match ($type?->frequence_versement) {
-                    'journalier' => [$date->startOfDay(), $date->startOfDay()],
-                    'hebdomadaire' => [$date->startOfWeek(CarbonImmutable::MONDAY), $date->endOfWeek(CarbonImmutable::SUNDAY)],
-                    'mensuel' => [$date->startOfMonth(), $date->endOfMonth()],
-                    default => [null, null],
-                };
-
-                if ($debut === null || $fin === null) {
+                $jourCourant = [
+                    1 => 'lundi', 2 => 'mardi', 3 => 'mercredi', 4 => 'jeudi',
+                    5 => 'vendredi', 6 => 'samedi', 7 => 'dimanche',
+                ][$date->dayOfWeekIso];
+                $joursAutorises = $activite->jours_versement ?? [];
+                if (!in_array($jourCourant, $joursAutorises, true)) {
                     $ignorees++;
                     return;
                 }
+
+                // Each selected weekday is its own payment date. An empty list means no payment days.
+                [$debut, $fin] = [$date->startOfDay(), $date->startOfDay()];
 
                 if ($activite->date_demarrage && $activite->date_demarrage->gt($date)) {
                     $ignorees++;
@@ -113,7 +113,7 @@ class EcheanceVersementService
     {
         return EcheanceVersement::where('statut', '!=', 'paye')
             ->whereDate('fin_periode', '<', CarbonImmutable::now(config('app.timezone'))->toDateString())
-            ->with('activite:id,nom,code')
+            ->with('activite:id,nom,code,jours_versement')
             ->get()
             ->each(function (EcheanceVersement $echeance): void {
                 $statut = (float) $echeance->montant_paye > 0 ? 'partiel' : 'en_retard';

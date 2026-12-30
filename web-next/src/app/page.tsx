@@ -18,7 +18,7 @@ type Role = { id: number; nom: string; slug?: string; description?: string; perm
 type User = { id: number; role_id?: number; nom: string; email: string; telephone?: string; statut?: string; select_values?: Record<string, string[]> | null; derniere_connexion?: string; role?: { nom: string; slug?: string; permissions?: Permission[] }; plateforme?: { id?: number; nom?: string; slug?: string; email_contact?: string; telephone_contact?: string; adresse?: string; image_url?: string | null; statut?: string; limite_utilisateurs?: number; limite_activites?: number } };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug: string; a_versement_recurrent: boolean; frequence_versement: string; schema_champs?: Record<string, string> | null; icone?: string; couleur?: string; actif: boolean; activites_count?: number };
-type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string; couleur?: string }; gerant?: { nom: string; email: string } };
+type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; jours_versement?: string[] | null; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string; couleur?: string }; gerant?: { nom: string; email: string } };
 type Transaction = { id: number; activite_id?: number; categorie_id?: number; echeance_id?: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; statut_validation?: string; note?: string; activite?: { nom: string; code: string }; categorie?: { nom: string }; auteur?: { nom: string } };
 type Echeance = { id: number; debut_periode: string; fin_periode: string; montant_attendu: string | number; montant_paye: string | number; statut: string; activite?: { nom: string; code: string } };
 type Article = { id: number; activite_id?: number; nom: string; type_article: string; quantite: string | number; unite: string; valeur_unitaire: string | number; seuil_alerte?: string | number | null; attributs?: Record<string, unknown>; activite?: { nom: string; code: string } };
@@ -28,6 +28,7 @@ type RapportActivite = { id: number; code: string; nom: string; type_activite?: 
 type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
 type RapportInstantane = { id: number; plateforme_id?: number | null; periode_debut: string; periode_fin: string; donnees: Rapport; genere_par?: number | null };
 type Parametre = { cle: string; valeur: string; description: string };
+type ActivityPaymentDays = { id: number; nom: string; code: string; jours_versement?: string[] | null };
 type Named = { id: number; nom: string };
 type References = { types_activites: TypeActivite[]; categories_transactions: Array<Named & { nature: string }>; activites: Array<Named & { code: string }>; utilisateurs: User[]; roles: Role[] };
 
@@ -61,6 +62,8 @@ const routes = [
   ["infos", "infos", "ℹ"],
   ["parametres", "settings", "⚙"],
 ] as const;
+
+const PAYMENT_WEEKDAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] as const;
 
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
@@ -113,6 +116,12 @@ export default function Home() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [parametres, setParametres] = useState<Parametre[]>([]);
+  const [paymentDayActivities, setPaymentDayActivities] = useState<ActivityPaymentDays[]>([]);
+  const [clientPaymentActivities, setClientPaymentActivities] = useState<ActivityPaymentDays[]>([]);
+  const [paymentDayDraft, setPaymentDayDraft] = useState<Record<string, string[]>>({});
+  const [selectedPaymentActivityIds, setSelectedPaymentActivityIds] = useState<number[]>([]);
+  const [selectedPaymentDays, setSelectedPaymentDays] = useState<string[]>([]);
+  const [applyingPaymentDays, setApplyingPaymentDays] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showUserPassword, setShowUserPassword] = useState(false);
   
@@ -334,8 +343,10 @@ export default function Home() {
     if (!canOpenRoute(nextRoute)) return;
     await runLoader(async () => {
       if ((nextRoute === "info-plateforme" || nextRoute === "infos") && user?.plateforme?.id) {
-        const response = await api<{ donnees: NonNullable<User["plateforme"]> }>(`plateformes/${user.plateforme.id}`);
-        const updatedUser = { ...user, plateforme: response.donnees };
+        const response = await api<{ donnees: NonNullable<User["plateforme"]> & { activites?: ActivityPaymentDays[] } }>(`plateformes/${user.plateforme.id}`);
+        setClientPaymentActivities(response.donnees.activites ?? []);
+        const { activites: _activites, ...plateforme } = response.donnees;
+        const updatedUser = { ...user, plateforme };
         setUser(updatedUser);
         localStorage.setItem("koue_user", JSON.stringify(updatedUser));
       }
@@ -386,7 +397,14 @@ export default function Home() {
       }
       if (nextRoute === "notifications") setNotifications((await api<{ donnees: NotificationItem[] }>("notifications")).donnees);
       if (nextRoute === "audit") setAuditLogs((await api<{ donnees: { data: AuditLog[] } }>("audit")).donnees.data);
-      if (nextRoute === "parametres") setParametres((await api<{ donnees: Parametre[] }>("parametres")).donnees);
+      if (nextRoute === "parametres") {
+        const response = await api<{ donnees: Parametre[]; activites: ActivityPaymentDays[] }>("parametres");
+        setParametres(response.donnees);
+        setPaymentDayActivities(response.activites ?? []);
+        setPaymentDayDraft(Object.fromEntries((response.activites ?? []).map((item) => [String(item.id), item.jours_versement ?? []])));
+        setSelectedPaymentActivityIds([]);
+        setSelectedPaymentDays([]);
+      }
     });
   }
 
@@ -496,7 +514,6 @@ export default function Home() {
       setUser(response.utilisateur);
       setEditingPlatform(false);
       showToast(t("platformSaved"));
-      await Swal.fire({ title: t("platformSaved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
     } catch (err) {
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
     } finally { setPlatformSaving(false); }
@@ -524,7 +541,6 @@ export default function Home() {
       setUser(response.utilisateur);
       setPlatformImagePreview(response.utilisateur.plateforme?.image_url ?? null);
       showToast(t("logoSaved"));
-      await Swal.fire({ title: t("logoSaved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
     } catch (err) {
       URL.revokeObjectURL(previewUrl);
       setPlatformImagePreview(user.plateforme.image_url ?? null);
@@ -545,7 +561,6 @@ export default function Home() {
       setUser(response.utilisateur);
       setPlatformImagePreview(null);
       showToast(t("logoRemoved"));
-      await Swal.fire({ title: t("logoRemoved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
     } catch (err) {
       await Swal.fire({ title: t("deleteError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
     } finally { setPlatformLogoSaving(false); }
@@ -787,7 +802,7 @@ export default function Home() {
       });
       await chargerBase();
       await chargerRoute("utilisateurs");
-      await Swal.fire({ title: t("userStatusUpdated"), text: t("userStatusText").replace("{{name}}", utilisateur.nom).replace("{{status}}", actif ? t("userInactive") : t("userActive")), icon: "success", timer: 1600, showConfirmButton: false, width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+      showToast(t("userStatusText").replace("{{name}}", utilisateur.nom).replace("{{status}}", actif ? t("userInactive") : t("userActive")));
     } catch (err) {
       await Swal.fire({ title: "Changement impossible", text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
     }
@@ -822,7 +837,7 @@ export default function Home() {
       await api(`utilisateurs/${utilisateur.id}`, { method: "DELETE" });
       await chargerBase();
       await chargerRoute("utilisateurs");
-      await Swal.fire({ title: t("userDeleted"), icon: "success", timer: 1500, showConfirmButton: false, width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
+      showToast(t("userDeleted"));
     } catch (err) {
       await Swal.fire({ title: "Suppression impossible", text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360, padding: "14px", customClass: { popup: "user-confirm-swal" } });
     }
@@ -840,13 +855,35 @@ export default function Home() {
     }));
     setSettingsSaving(true);
     try {
-      const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
+      const response = await api<{ donnees: Parametre[]; activites: ActivityPaymentDays[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload, jours_versement: paymentDayDraft }) });
       setParametres(response.donnees);
+      setPaymentDayActivities(response.activites ?? []);
+      setPaymentDayDraft(Object.fromEntries((response.activites ?? []).map((item) => [String(item.id), item.jours_versement ?? []])));
       showToast(t("settingsSaved"));
-      await Swal.fire({ title: t("settingsSaved"), icon: "success", timer: 1300, showConfirmButton: false, width: 360, background: "var(--surface)", color: "var(--text)" });
     } catch (err) {
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : t("syncError"), icon: "error", width: 360, background: "var(--surface)", color: "var(--text)" });
     } finally { setSettingsSaving(false); }
+  }
+
+  function togglePaymentActivity(activityId: number) {
+    const next = selectedPaymentActivityIds.includes(activityId)
+      ? selectedPaymentActivityIds.filter((id) => id !== activityId)
+      : [...selectedPaymentActivityIds, activityId];
+    setSelectedPaymentActivityIds(next);
+    const sourceId = next.includes(activityId) ? activityId : next[0];
+    setSelectedPaymentDays(sourceId ? [...(paymentDayDraft[String(sourceId)] ?? [])] : []);
+  }
+
+  async function applyPaymentDaysToSelectedActivities() {
+    if (!selectedPaymentActivityIds.length || applyingPaymentDays || isDisconnected) return;
+    setApplyingPaymentDays(true);
+    const days = [...selectedPaymentDays];
+    setPaymentDayDraft((current) => Object.fromEntries([
+      ...Object.entries(current),
+      ...selectedPaymentActivityIds.map((id) => [String(id), days]),
+    ]));
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+    setApplyingPaymentDays(false);
   }
 
   async function filtrerRapport(event: FormEvent<HTMLFormElement>) {
@@ -1242,7 +1279,10 @@ export default function Home() {
         </section>
       </main>
       <ThemePicker t={t} lang={lang} onLanguageChange={changeLanguage} />
-      {toast && <div className="confirm-toast" role="status">{toast}</div>}
+      {toast && <div className="confirm-toast" role="status" aria-live="polite">
+        <svg className="confirm-toast-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m7.5 12.2 3 3 6-6.2" /></svg>
+        <span>{toast}</span>
+      </div>}
     </>
   );
 
@@ -1305,7 +1345,7 @@ export default function Home() {
           <Panel title={t("activitiesList") ?? "Liste"}>
             <Table
                   loading={loading}
-                  heads={["Code", "Nom", "Type", "Gérant", t("installments"), "Statut"]} rows={activites.map((a) => [a.code, a.nom, a.type_activite?.nom ?? "-", a.gerant?.nom ?? "-", money(a.montant_versement), pill(a.statut)])} />
+                  heads={["Code", "Nom", "Type", "Gérant", t("installments"), t("paymentDays"), "Statut"]} rows={activites.map((a) => [a.code, a.nom, a.type_activite?.nom ?? "-", a.gerant?.nom ?? "-", money(a.montant_versement), a.jours_versement?.length ? a.jours_versement.map((day) => t(day)).join(", ") : t("noDaysSelected"), pill(a.statut)])} />
           </Panel>
           <Panel title={t("actions")}>
             <Table loading={loading} heads={["Code", "Nom", t("actions")]} rows={activites.map((a) => [a.code, a.nom, can("gerer-les-activites") ? <ActionGroup key={a.id}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => setEditingActivity(a)} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteRecord("activites", a.id)} /></ActionGroup> : "-"])} />
@@ -1714,6 +1754,28 @@ export default function Home() {
               </form>
             )}
           </Panel>
+          <Panel title={t("activityPaymentDays")}>
+            <div className="client-activity-schedule-intro">
+              <span className="client-schedule-icon" aria-hidden="true">◷</span>
+              <p>{t("clientActivityDaysSubtitle")}</p>
+              <strong>{clientPaymentActivities.length}</strong>
+            </div>
+            {clientPaymentActivities.length ? <div className="client-activity-schedule-list">
+              {clientPaymentActivities.map((activity, index) => {
+                const days = PAYMENT_WEEKDAYS.filter((day) => activity.jours_versement?.includes(day));
+                return <article className="client-activity-schedule-card" key={activity.id} style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}>
+                  <div className="client-activity-schedule-top">
+                    <span className="client-activity-schedule-mark">{activity.nom.trim().charAt(0).toUpperCase() || "A"}</span>
+                    <div className="client-activity-schedule-name"><strong>{activity.nom}</strong><small>{activity.code}</small></div>
+                    <span className="client-activity-schedule-count">{days.length}/7</span>
+                  </div>
+                  <div className="client-activity-day-chips">
+                    {days.length ? days.map((day) => <span key={day}>{t(day)}</span>) : <span className="empty">{t("noDaysSelected")}</span>}
+                  </div>
+                </article>;
+              })}
+            </div> : <div className="client-activity-schedule-empty"><span>◷</span><strong>{isDisconnected ? t("offlineSchedulesUnavailable") : t("noActivities")}</strong><p>{t("clientActivityDaysSubtitle")}</p></div>}
+          </Panel>
         </div>
       </>;
     }
@@ -1803,10 +1865,42 @@ export default function Home() {
             {can("gerer-les-parametres") ? <form className="settings-form" onSubmit={submitParametres}>
               {parametres.length ? parametres.map((p) => (
                 <label className="platform-setting-field" key={p.cle}>
-                  <span>{p.description || p.cle}</span>
+                  <span>{t(p.cle) === p.cle ? (p.description || p.cle) : t(p.cle)}</span>
                   <input name={`valeur:${p.cle}`} defaultValue={p.valeur ?? ""} />
                 </label>
               )) : <p className="settings-empty">{t("noPlatformSettings")}</p>}
+              <section className="payment-days-editor">
+                <div className="payment-days-heading">
+                  <div><h3>{t("activityPaymentDays")}</h3><p>{t("activityPaymentDaysHint")}</p></div>
+                  <span>{paymentDayActivities.length}</span>
+                </div>
+                {paymentDayActivities.length ? <div className="payment-activity-list">
+                  {paymentDayActivities.map((activity) => {
+                    const days = paymentDayDraft[String(activity.id)] ?? [];
+                    const selected = selectedPaymentActivityIds.includes(activity.id);
+                    return <label className={`payment-activity-option${selected ? " selected" : ""}`} key={activity.id}>
+                      <input type="checkbox" checked={selected} onChange={() => togglePaymentActivity(activity.id)} />
+                      <span className="payment-activity-copy"><strong>{activity.nom}</strong><small>{activity.code}</small></span>
+                      <small className="payment-activity-days">{days.length ? days.map((day) => t(day)).join(", ") : t("noDaysSelected")}</small>
+                    </label>;
+                  })}
+                </div> : <p className="settings-empty">{t("noActivities")}</p>}
+                {!!selectedPaymentActivityIds.length && <>
+                  <div className="payment-weekday-grid">
+                    {PAYMENT_WEEKDAYS.map((day) => <label className={`payment-weekday-option${selectedPaymentDays.includes(day) ? " checked" : ""}`} key={day}>
+                      <input type="checkbox" checked={selectedPaymentDays.includes(day)} onChange={() => setSelectedPaymentDays((current) => current.includes(day) ? current.filter((item) => item !== day) : [...current, day])} />
+                      <span>{t(day)}</span>
+                    </label>)}
+                  </div>
+                  <div className="payment-days-actions">
+                    <button className="btn secondary" type="button" onClick={() => setSelectedPaymentDays([...PAYMENT_WEEKDAYS])}>{t("allDays")}</button>
+                    <button className="btn secondary" type="button" onClick={() => setSelectedPaymentDays([])}>{t("noDaysSelected")}</button>
+                    <button className="btn primary" type="button" onClick={() => void applyPaymentDaysToSelectedActivities()} disabled={applyingPaymentDays || isDisconnected} aria-busy={applyingPaymentDays}>
+                      {applyingPaymentDays && <span className="user-save-spinner" aria-hidden="true" />}{applyingPaymentDays ? t("applying") : t("applyDaysToActivities").replace("{{count}}", String(selectedPaymentActivityIds.length))}
+                    </button>
+                  </div>
+                </>}
+              </section>
               <button className="btn primary user-save-button" disabled={settingsSaving || isDisconnected} aria-busy={settingsSaving}>
                 {settingsSaving && <span className="user-save-spinner" aria-hidden="true" />}{settingsSaving ? t("userSaving") : t("saveSettings")}
               </button>

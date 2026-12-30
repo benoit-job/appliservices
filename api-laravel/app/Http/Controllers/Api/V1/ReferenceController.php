@@ -38,7 +38,7 @@ class ReferenceController extends ApiController
             'categories_transactions' => $peutVoirTransactions
                 ? CategorieTransaction::where('actif', true)->orderBy('nature')->orderBy('nom')->get() : [],
             'activites' => $peutVoirActivites
-                ? Activite::select('id', 'type_activite_id', 'nom', 'code', 'montant_versement')->orderBy('nom')->get() : [],
+                ? Activite::select('id', 'type_activite_id', 'nom', 'code', 'montant_versement', 'jours_versement')->orderBy('nom')->get() : [],
             'utilisateurs' => $can(['voir-utilisateurs', 'gerer-les-utilisateurs', 'gerer-les-activites']) ? $utilisateurs : [],
             'roles' => $can(['gerer-les-utilisateurs', 'gerer-les-roles-et-permissions'])
                 ? Role::select('id', 'nom', 'slug')->orderBy('nom')->get() : [],

@@ -39,7 +39,7 @@ type User = { id: number; role_id?: number; nom: string; email: string; telephon
 type Reference = { id: number; nom: string; code?: string; nature?: string };
 type Resume = { activites: number; revenus: number; decaissements: number; resultat: number; retards: number; inventaire: number };
 type TypeActivite = { id: number; nom: string; slug?: string; frequence_versement: string; a_versement_recurrent: boolean; actif: boolean; activites_count?: number };
-type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string }; gerant?: { nom: string; email: string } };
+type Activite = { id: number; type_activite_id?: number; gerant_utilisateur_id?: number; nom: string; code: string; statut: string; montant_versement: string | number; jours_versement?: string[] | null; date_demarrage?: string; attributs?: Record<string, unknown>; type_activite?: { nom: string }; gerant?: { nom: string; email: string } };
 type Transaction = { id: number; activite_id?: number; categorie_id?: number; echeance_id?: number; type: "revenu" | "decaissement"; montant: string | number; date_transaction: string; mode_paiement: string; note?: string; statut_validation?: string; activite?: { nom: string; code: string }; categorie?: { nom: string } };
 type ReceiptFile = { uri: string; name: string; type: string };
 type Echeance = { id: number; statut: string; debut_periode?: string; fin_periode?: string; montant_attendu: string | number; montant_paye: string | number; activite?: { code: string; nom: string } };
@@ -50,6 +50,7 @@ type RapportActivite = { id: number; code: string; nom: string; type_activite?: 
 type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
 type RapportInstantane = { id: number; plateforme_id?: number | null; periode_debut: string; periode_fin: string; donnees: Rapport; genere_par?: number | null };
 type Parametre = { cle: string; valeur: string; description?: string };
+type ActivityPaymentDays = { id: number; nom: string; code: string; jours_versement?: string[] | null };
 type Dashboard = { resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] };
 
 const routes = [
@@ -119,6 +120,7 @@ const frequencyOptions = [
   { id: "hebdomadaire", nom: "Hebdo" },
   { id: "mensuel", nom: "Mensuel" },
 ];
+const PAYMENT_WEEKDAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] as const;
 const paymentOptions = [
   { id: "especes", nom: "Especes" },
   { id: "mobile_money", nom: "Mobile Money" },
@@ -242,6 +244,12 @@ export default function App() {
   const [pushSaving, setPushSaving] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [parametres, setParametres] = useState<Parametre[]>([]);
+  const [paymentDayActivities, setPaymentDayActivities] = useState<ActivityPaymentDays[]>([]);
+  const [clientPaymentActivities, setClientPaymentActivities] = useState<ActivityPaymentDays[]>([]);
+  const [paymentDayDraft, setPaymentDayDraft] = useState<Record<string, string[]>>({});
+  const [selectedPaymentActivityIds, setSelectedPaymentActivityIds] = useState<number[]>([]);
+  const [selectedPaymentDays, setSelectedPaymentDays] = useState<string[]>([]);
+  const [applyingPaymentDays, setApplyingPaymentDays] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showUserPassword, setShowUserPassword] = useState(false);
   const [syncTooltip, setSyncTooltip] = useState(false);
@@ -553,7 +561,6 @@ export default function App() {
       setUserState(me.utilisateur);
       setEditingPlatform(false);
       showToast(t("platformSaved"));
-      Alert.alert(t("saved"), t("platformSaved"));
     } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
     finally { setPlatformSaving(false); }
   }
@@ -611,8 +618,10 @@ export default function App() {
     setRefreshing(true);
     try {
       if ((nextRoute === "info-plateforme" || nextRoute === "infos") && user?.plateforme?.id) {
-        const response = await api<{ donnees: NonNullable<User["plateforme"]> }>(`plateformes/${user.plateforme.id}`);
-        const updatedUser = { ...user, plateforme: response.donnees };
+        const response = await api<{ donnees: NonNullable<User["plateforme"]> & { activites?: ActivityPaymentDays[] } }>(`plateformes/${user.plateforme.id}`);
+        setClientPaymentActivities(response.donnees.activites ?? []);
+        const { activites: _activites, ...plateforme } = response.donnees;
+        const updatedUser = { ...user, plateforme };
         setUserState(updatedUser);
       }
       if (nextRoute === "tableau-bord") setDashboard(await api<Dashboard>("tableau-bord"));
@@ -654,9 +663,13 @@ export default function App() {
       if (nextRoute === "notifications") setNotifications((await api<{ donnees: NotificationItem[] }>("notifications")).donnees);
       if (nextRoute === "audit") setAuditLogs((await api<{ donnees: { data: AuditLog[] } }>("audit")).donnees.data);
       if (nextRoute === "parametres") {
-        const response = await api<{ donnees: Parametre[] }>("parametres");
+        const response = await api<{ donnees: Parametre[]; activites: ActivityPaymentDays[] }>("parametres");
         setParametres(response.donnees);
         setParamDrafts(Object.fromEntries(response.donnees.map((item) => [item.cle, item.valeur ?? ""])));
+        setPaymentDayActivities(response.activites ?? []);
+        setPaymentDayDraft(Object.fromEntries((response.activites ?? []).map((item) => [String(item.id), item.jours_versement ?? []])));
+        setSelectedPaymentActivityIds([]);
+        setSelectedPaymentDays([]);
       }
     } catch (error) {
       Alert.alert("Chargement impossible", error instanceof Error ? error.message : "Erreur inconnue");
@@ -1177,13 +1190,35 @@ export default function App() {
       description: parametre.description ?? "",
     }));
     try {
-      const response = await api<{ donnees: Parametre[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload }) });
+      const response = await api<{ donnees: Parametre[]; activites: ActivityPaymentDays[] }>("parametres", { method: "PUT", body: JSON.stringify({ parametres: payload, jours_versement: paymentDayDraft }) });
       setParametres(response.donnees);
       setParamDrafts(Object.fromEntries(response.donnees.map((item) => [item.cle, item.valeur ?? ""])));
+      setPaymentDayActivities(response.activites ?? []);
+      setPaymentDayDraft(Object.fromEntries((response.activites ?? []).map((item) => [String(item.id), item.jours_versement ?? []])));
       showToast(t("settingsSaved"));
-      Alert.alert(t("saved"), t("settingsSaved"));
     } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
     finally { setSettingsSaving(false); }
+  }
+
+  function togglePaymentActivity(activityId: number) {
+    const next = selectedPaymentActivityIds.includes(activityId)
+      ? selectedPaymentActivityIds.filter((id) => id !== activityId)
+      : [...selectedPaymentActivityIds, activityId];
+    setSelectedPaymentActivityIds(next);
+    const sourceId = next.includes(activityId) ? activityId : next[0];
+    setSelectedPaymentDays(sourceId ? [...(paymentDayDraft[String(sourceId)] ?? [])] : []);
+  }
+
+  async function applyPaymentDaysToSelectedActivities() {
+    if (!selectedPaymentActivityIds.length || applyingPaymentDays || isDisconnected) return;
+    setApplyingPaymentDays(true);
+    const days = [...selectedPaymentDays];
+    setPaymentDayDraft((current) => Object.fromEntries([
+      ...Object.entries(current),
+      ...selectedPaymentActivityIds.map((id) => [String(id), days]),
+    ]));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    setApplyingPaymentDays(false);
   }
 
   async function marquerNotificationLue(notificationId: number) {
@@ -1723,6 +1758,7 @@ export default function App() {
         />
         {toast && (
           <View style={styles.toast} pointerEvents="none">
+            <View style={styles.toastIcon}><Text style={styles.toastCheck}>✓</Text></View>
             <Text style={styles.toastText}>{toast}</Text>
           </View>
         )}
@@ -1817,12 +1853,13 @@ export default function App() {
             loading={refreshing}
             title={t("activitiesList")}
             empty={t("noActivities")}
-            heads={[t("name"), t("code"), t("type"), t("assignedManager"), t("status"), t("actions")]}
+            heads={[t("name"), t("code"), t("type"), t("assignedManager"), t("paymentDays"), t("status"), t("actions")]}
             rows={activites.map((item) => [
               item.nom,
               item.code,
               item.type_activite?.nom ?? t("typeFallback"),
               item.gerant?.nom ?? t("noManager"),
+              item.jours_versement?.length ? item.jours_versement.map((day) => t(day)).join(", ") : t("noDaysSelected"),
               <Pill key="pill" value={t(item.statut)} />,
               can("gerer-les-activites") ? <View key="actions" style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => modifierActivite(item)} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => confirmerSuppression("activites", item.id)} />{deletingRecordId === item.id && <ActivityIndicator size="small" color={colors.blue} />}</View> : "-"
             ])}
@@ -2328,6 +2365,24 @@ export default function App() {
               </>
             )}
           </FormCard>
+          <FormCard title={t("activityPaymentDays")}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 14, backgroundColor: colors.primaryLight }}>
+              <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: colors.blue, alignItems: "center", justifyContent: "center" }}><Text style={{ color: colors.onPrimary, fontWeight: "900", fontSize: 20 }}>◷</Text></View>
+              <Text style={{ color: colors.text, flex: 1, fontSize: 12, lineHeight: 18 }}>{t("clientActivityDaysSubtitle")}</Text>
+              <Text style={{ color: colors.blue, fontWeight: "900", fontSize: 16 }}>{clientPaymentActivities.length}</Text>
+            </View>
+            {clientPaymentActivities.length ? clientPaymentActivities.map((activity) => {
+              const days = PAYMENT_WEEKDAYS.filter((day) => activity.jours_versement?.includes(day));
+              return <View key={activity.id} style={{ gap: 11, borderWidth: 1, borderColor: colors.line, borderRadius: 15, padding: 13, backgroundColor: colors.surface }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: colors.primaryLight, alignItems: "center", justifyContent: "center" }}><Text style={{ color: colors.blue, fontWeight: "900", fontSize: 17 }}>{activity.nom.trim().charAt(0).toUpperCase() || "A"}</Text></View>
+                  <View style={{ flex: 1 }}><Text style={{ color: colors.text, fontWeight: "800" }}>{activity.nom}</Text><Text style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>{activity.code}</Text></View>
+                  <View style={{ paddingHorizontal: 9, paddingVertical: 5, borderRadius: 12, backgroundColor: colors.primaryLight }}><Text style={{ color: colors.blue, fontWeight: "800", fontSize: 11 }}>{days.length}/7</Text></View>
+                </View>
+                {days.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{days.map((day) => <View key={day} style={{ paddingHorizontal: 9, paddingVertical: 6, borderRadius: 9, backgroundColor: colors.primaryLight }}><Text style={{ color: colors.blue, fontWeight: "700", fontSize: 11 }}>{t(day)}</Text></View>)}</View> : <Text style={{ color: colors.muted, fontSize: 12 }}>{t("noDaysSelected")}</Text>}
+              </View>;
+            }) : <View style={{ alignItems: "center", gap: 8, padding: 20, borderRadius: 14, backgroundColor: colors.bg }}><Text style={{ color: colors.muted, textAlign: "center", fontSize: 12 }}>{isDisconnected ? t("offlineSchedulesUnavailable") : t("noActivities")}</Text></View>}
+          </FormCard>
         </>
       );
     }
@@ -2398,8 +2453,45 @@ export default function App() {
         </FormCard>
         <FormCard title={t("settings")}>
           {parametres.map((item) => (
-            <Field key={item.cle} label={item.cle} value={paramDrafts[item.cle] ?? item.valeur ?? ""} editable={can("gerer-les-parametres")} onChangeText={(value) => setParamDrafts((drafts) => ({ ...drafts, [item.cle]: value }))} placeholder={item.description ?? ""} />
+            <Field key={item.cle} label={t(item.cle) === item.cle ? (item.description ?? item.cle) : t(item.cle)} value={paramDrafts[item.cle] ?? item.valeur ?? ""} editable={can("gerer-les-parametres")} onChangeText={(value) => setParamDrafts((drafts) => ({ ...drafts, [item.cle]: value }))} placeholder={item.description ?? ""} />
           ))}
+          <View style={{ gap: 12, padding: 14, borderWidth: 1, borderColor: colors.line, borderRadius: 14, backgroundColor: colors.surface }}>
+            <View style={{ gap: 4 }}>
+              <Text style={{ color: colors.text, fontWeight: "800", fontSize: 15 }}>{t("activityPaymentDays")}</Text>
+              <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>{t("activityPaymentDaysHint")}</Text>
+            </View>
+            {!paymentDayActivities.length ? <Text style={{ color: colors.muted, fontSize: 12 }}>{t("noActivities")}</Text> : paymentDayActivities.map((activity) => {
+              const selected = selectedPaymentActivityIds.includes(activity.id);
+              const days = paymentDayDraft[String(activity.id)] ?? [];
+              return <Pressable key={activity.id} onPress={() => togglePaymentActivity(activity.id)} disabled={!can("gerer-les-parametres") || isDisconnected} style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderWidth: 1, borderColor: selected ? colors.blue : colors.line, borderRadius: 10, backgroundColor: selected ? colors.primaryLight : colors.bg }}>
+                <View style={{ width: 20, height: 20, borderRadius: 5, borderWidth: 1, borderColor: selected ? colors.blue : colors.muted, backgroundColor: selected ? colors.blue : colors.surface, alignItems: "center", justifyContent: "center" }}>
+                  {selected && <Text style={{ color: colors.onPrimary, fontSize: 13, fontWeight: "900" }}>✓</Text>}
+                </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={{ color: colors.text, fontWeight: "700", fontSize: 12 }}>{activity.nom}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 10 }}>{activity.code} · {days.length ? days.map((day) => t(day)).join(", ") : t("noDaysSelected")}</Text>
+                </View>
+              </Pressable>;
+            })}
+            {!!selectedPaymentActivityIds.length && <>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {PAYMENT_WEEKDAYS.map((day) => {
+                  const checked = selectedPaymentDays.includes(day);
+                  return <Pressable key={day} onPress={() => setSelectedPaymentDays((current) => current.includes(day) ? current.filter((item) => item !== day) : [...current, day])} disabled={!can("gerer-les-parametres") || isDisconnected} style={{ minWidth: "30%", flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: 1, borderColor: checked ? colors.blue : colors.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 9, backgroundColor: checked ? colors.primaryLight : colors.bg }}>
+                    <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: checked ? colors.blue : colors.muted, backgroundColor: checked ? colors.blue : colors.surface, alignItems: "center", justifyContent: "center" }}>{checked && <Text style={{ color: colors.onPrimary, fontSize: 10, fontWeight: "900" }}>✓</Text>}</View>
+                    <Text style={{ color: checked ? colors.blue : colors.text, fontWeight: "700", fontSize: 11 }}>{t(day)}</Text>
+                  </Pressable>;
+                })}
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Pressable style={styles.secondary} onPress={() => setSelectedPaymentDays([...PAYMENT_WEEKDAYS])} disabled={isDisconnected}><Text style={styles.secondaryText}>{t("allDays")}</Text></Pressable>
+                <Pressable style={styles.secondary} onPress={() => setSelectedPaymentDays([])} disabled={isDisconnected}><Text style={styles.secondaryText}>{t("noDaysSelected")}</Text></Pressable>
+                <Pressable style={styles.primary} onPress={() => void applyPaymentDaysToSelectedActivities()} disabled={applyingPaymentDays || isDisconnected} accessibilityState={{ busy: applyingPaymentDays }}>
+                  {applyingPaymentDays ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><ActivityIndicator color={colors.onPrimary} /><Text style={styles.primaryText}>{t("applying")}</Text></View> : <Text style={styles.primaryText}>{t("applyDaysToActivities").replace("{{count}}", String(selectedPaymentActivityIds.length))}</Text>}
+                </Pressable>
+              </View>
+            </>}
+          </View>
           {can("gerer-les-parametres") && <Pressable style={styles.primary} onPress={() => void submitParametresMobile()} disabled={settingsSaving || isDisconnected}>{settingsSaving ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.primaryText}>{t("saveSettings")}</Text>}</Pressable>}
         </FormCard>
       </>

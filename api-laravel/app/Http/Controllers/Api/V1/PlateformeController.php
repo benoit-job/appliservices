@@ -34,7 +34,9 @@ class PlateformeController extends ApiController
             return $this->erreur('Vous ne pouvez consulter que votre client.', 403);
         }
 
-        return $this->ok(['donnees' => $plateforme->loadCount(['utilisateurs', 'activites'])]);
+        return $this->ok(['donnees' => $plateforme
+            ->load(['activites:id,plateforme_id,nom,code,jours_versement,montant_versement,statut'])
+            ->loadCount(['utilisateurs', 'activites'])]);
     }
 
     public function store(Request $request): JsonResponse

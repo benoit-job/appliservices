@@ -15,7 +15,7 @@ class EcheanceVersementController extends ApiController
         app(EcheanceVersementService::class)->actualiserRetards();
 
         return $this->ok([
-            'donnees' => EcheanceVersement::with('activite:id,nom,code,montant_versement')
+            'donnees' => EcheanceVersement::with('activite:id,nom,code,montant_versement,jours_versement')
                 ->when($request->filled('activite_id'), fn ($q) => $q->where(fn ($activity) => $activity
                     ->where('activite_id', $request->integer('activite_id'))
                     ->orWhereJsonContains('select_values->activite_id', (string) $request->integer('activite_id'))))

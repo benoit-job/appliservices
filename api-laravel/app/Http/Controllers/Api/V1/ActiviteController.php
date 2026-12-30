@@ -73,6 +73,8 @@ class ActiviteController extends ApiController
             'gerant_utilisateur_id' => ['nullable', 'exists:utilisateurs,id'],
             'attributs' => ['nullable', 'array'],
             'montant_versement' => ['nullable', 'numeric', 'min:0'],
+            'jours_versement' => ['nullable', 'array'],
+            'jours_versement.*' => ['string', Rule::in(['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'])],
             'date_demarrage' => ['nullable', 'date'],
             'statut' => ['required', Rule::in(['actif', 'en_pause', 'cede', 'cloture'])],
             'select_values' => ['nullable', 'array'],

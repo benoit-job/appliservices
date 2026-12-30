@@ -56,11 +56,11 @@ class DashboardController extends ApiController
                 'recouvrement_echeances',
             ]),
             'activites' => $activites,
-            'transactions' => Transaction::with(['activite:id,nom,code', 'categorie:id,nom'])
+            'transactions' => Transaction::with(['activite:id,nom,code,jours_versement', 'categorie:id,nom'])
                 ->latest('date_transaction')
                 ->limit(10)
                 ->get(),
-            'echeances' => EcheanceVersement::with('activite:id,nom,code')
+            'echeances' => EcheanceVersement::with('activite:id,nom,code,jours_versement')
                 ->orderBy('fin_periode')
                 ->limit(10)
                 ->get(),

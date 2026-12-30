@@ -330,7 +330,7 @@ class ChartDataService
     /** @param array<string, mixed> $filtres */
     private function inventaireActivite(array $filtres): array
     {
-        $query = ArticleInventaire::query()->with('activite:id,nom');
+        $query = ArticleInventaire::query()->with('activite:id,nom,jours_versement');
 
         if (! empty($filtres['activite_ids'])) {
             $this->appliquerFiltreActivites($query, $filtres['activite_ids']);

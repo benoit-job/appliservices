@@ -18,7 +18,7 @@ class TransactionController extends ApiController
 
     public function index(Request $request): JsonResponse
     {
-        $transactions = Transaction::with(['activite:id,nom,code', 'categorie:id,nom,nature', 'auteur:id,nom'])
+        $transactions = Transaction::with(['activite:id,nom,code,jours_versement', 'categorie:id,nom,nature', 'auteur:id,nom'])
             ->when($request->filled('type'), fn ($q) => $q->where('type', $request->string('type')))
             ->when($request->filled('activite_id'), fn ($q) => $q->where(fn ($activity) => $activity
                 ->where('activite_id', $request->integer('activite_id'))

@@ -13,7 +13,7 @@ class InventaireController extends ApiController
     public function index(Request $request): JsonResponse
     {
         return $this->ok([
-            'donnees' => ArticleInventaire::with('activite:id,nom,code')
+            'donnees' => ArticleInventaire::with('activite:id,nom,code,jours_versement')
                 ->when($request->filled('activite_id'), fn ($q) => $q->where(fn ($activity) => $activity
                     ->where('activite_id', $request->integer('activite_id'))
                     ->orWhereJsonContains('select_values->activite_id', (string) $request->integer('activite_id'))))

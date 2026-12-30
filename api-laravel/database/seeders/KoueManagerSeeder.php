@@ -194,11 +194,8 @@ class KoueManagerSeeder extends Seeder
         }
 
         $parametres = [
-            ['nom_plateforme', 'KOUE MANAGER', 'Nom affiché dans l’application'],
-            ['nom_entreprise', 'KOUECONSOLIDATED', 'Entreprise fondatrice'],
             ['devise', 'FCFA', 'Devise principale'],
             ['jour_cloture_semaine', 'dimanche', 'Jour de clôture des versements'],
-            ['logo_plateforme', '/logo-koue.svg', 'Logo utilisé sur les écrans'],
         ];
 
         foreach ($parametres as [$cle, $valeur, $description]) {

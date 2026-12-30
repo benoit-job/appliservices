@@ -23,6 +23,7 @@ class Activite extends Model
         'gerant_utilisateur_id',
         'attributs',
         'montant_versement',
+        'jours_versement',
         'date_demarrage',
         'statut',
         'select_values',
@@ -31,6 +32,7 @@ class Activite extends Model
     protected $casts = [
         'attributs' => 'array',
         'montant_versement' => 'decimal:2',
+        'jours_versement' => 'array',
         'date_demarrage' => 'date',
         'select_values' => 'array',
     ];
