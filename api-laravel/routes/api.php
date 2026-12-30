@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\ActiviteController;
 use App\Http\Controllers\Api\V1\AuditController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CategorieTransactionController;
+use App\Http\Controllers\Api\V1\ComptabiliteController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\EcheanceVersementController;
 use App\Http\Controllers\Api\V1\GraphiqueController;
@@ -36,7 +37,7 @@ Route::prefix('v1')->group(function () {
             ->middleware('permission:any|voir-tableau-de-bord|voir-activites|gerer-les-activites|voir-audit|voir-parametres|gerer-les-parametres|voir-plateformes|gerer-les-plateformes');
 
         Route::get('references', [ReferenceController::class, 'index'])
-            ->middleware('permission:any|voir-tableau-de-bord|voir-graphiques|voir-activites|gerer-les-activites|voir-transactions|saisir-des-transactions|gerer-les-transactions|valider-des-transactions|voir-echeances|gerer-les-echeances|voir-inventaire|gerer-l-inventaire|voir-rapports|figer-les-rapports|voir-types-activites|gerer-les-types-d-activites|voir-categories-transactions|gerer-les-categories-transactions|voir-utilisateurs|gerer-les-utilisateurs|gerer-les-roles-et-permissions|voir-plateformes|gerer-les-plateformes|voir-notifications|voir-audit|voir-parametres|gerer-les-parametres');
+            ->middleware('permission:any|voir-tableau-de-bord|voir-graphiques|voir-activites|gerer-les-activites|voir-transactions|saisir-des-transactions|gerer-les-transactions|valider-des-transactions|voir-echeances|gerer-les-echeances|voir-inventaire|gerer-l-inventaire|voir-rapports|figer-les-rapports|voir-types-activites|gerer-les-types-d-activites|voir-categories-transactions|gerer-les-categories-transactions|voir-utilisateurs|gerer-les-utilisateurs|gerer-les-roles-et-permissions|voir-plateformes|gerer-les-plateformes|voir-notifications|voir-audit|voir-parametres|gerer-les-parametres|voir-plan-comptable|gerer-plan-comptable|voir-budgets|gerer-budgets|voir-rapports-financiers');
         Route::get('tableau-bord', [DashboardController::class, 'index'])->middleware('permission:voir-tableau-de-bord');
         Route::get('graphiques/types', [GraphiqueController::class, 'types'])->middleware('permission:voir-graphiques');
         Route::get('graphiques/vue-ensemble', [GraphiqueController::class, 'vueEnsemble'])->middleware('permission:voir-graphiques');
@@ -73,6 +74,16 @@ Route::prefix('v1')->group(function () {
         Route::get('rapports/bilan', [RapportController::class, 'bilan'])->middleware('permission:voir-rapports');
         Route::get('rapports/instantanes', [RapportController::class, 'instantanes'])->middleware('permission:voir-rapports');
         Route::post('rapports/figer', [RapportController::class, 'figer'])->middleware('permission:figer-les-rapports');
+
+        Route::get('comptabilite/plan', [ComptabiliteController::class, 'plan'])->middleware('permission:voir-plan-comptable|gerer-plan-comptable');
+        Route::post('comptabilite/plan', [ComptabiliteController::class, 'creerCompte'])->middleware('permission:gerer-plan-comptable');
+        Route::put('comptabilite/plan/{compte}', [ComptabiliteController::class, 'modifierCompte'])->middleware('permission:gerer-plan-comptable');
+        Route::delete('comptabilite/plan/{compte}', [ComptabiliteController::class, 'supprimerCompte'])->middleware('permission:gerer-plan-comptable');
+        Route::get('comptabilite/budgets', [ComptabiliteController::class, 'budgets'])->middleware('permission:voir-budgets|gerer-budgets');
+        Route::post('comptabilite/budgets', [ComptabiliteController::class, 'creerBudget'])->middleware('permission:gerer-budgets');
+        Route::put('comptabilite/budgets/{budget}', [ComptabiliteController::class, 'modifierBudget'])->middleware('permission:gerer-budgets');
+        Route::delete('comptabilite/budgets/{budget}', [ComptabiliteController::class, 'supprimerBudget'])->middleware('permission:gerer-budgets');
+        Route::get('comptabilite/rapports', [ComptabiliteController::class, 'rapport'])->middleware('permission:voir-rapports-financiers');
 
         Route::get('plateformes', [PlateformeController::class, 'index'])->middleware('permission:voir-plateformes|gerer-les-plateformes');
         Route::get('plateformes/{plateforme}', [PlateformeController::class, 'show'])->middleware('permission:voir-plateformes|gerer-les-plateformes');

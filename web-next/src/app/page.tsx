@@ -28,6 +28,9 @@ type AuditLog = { id: number; action: string; entite: string; entite_id?: number
 type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
 type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
 type RapportInstantane = { id: number; plateforme_id?: number | null; periode_debut: string; periode_fin: string; donnees: Rapport; genere_par?: number | null };
+type CompteComptable = { id: number; code: string; nom: string; classe: string; description?: string | null; actif: boolean; solde?: number; categories_count?: number; categories?: Array<{ id: number; nom: string }> };
+type Budget = { id: number; annee: number; mois?: number | null; montant_prevu: string | number; consomme?: number; solde?: number; libelle?: string | null; activite_id?: number | null; categorie_id?: number | null; activite?: { nom: string } | null; categorie?: { id: number; nom: string } | null; categories?: Array<{ id: number; nom: string }>; compte?: { code: string; nom: string } | null };
+type RapportFinancier = { periode: { debut: string; fin: string }; totaux: { revenus: number; depenses: number; resultat: number; transactions: number }; mensuel: Array<{ periode: string; revenus: number; depenses: number }>; activites: Array<{ id: number; nom: string; revenus: number; depenses: number }>; utilisateurs: Array<{ id: number | null; nom: string; nombre: number; revenus: number; depenses: number }>; comptes: Array<{ id: number | null; code: string; nom: string; revenus: number; depenses: number }> };
 type Parametre = { cle: string; valeur: string; description: string };
 type ActivityPaymentDays = { id: number; nom: string; code: string; jours_versement?: string[] | null };
 type Named = { id: number; nom: string };
@@ -57,6 +60,7 @@ const routes = [
   ["inventaire", "inventory", "▤"],
   ["rapports", "reports", "▥"],
   ["types-activites", "typeActivities", "◧"],
+  ["comptabilite", "accounting", "▤"],
   ["utilisateurs", "users", "◎"],
   ["notifications", "notifications", "◌"],
   ["audit", "audit", "◷"],
@@ -70,6 +74,7 @@ export default function Home() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [route, setRoute] = useState("tableau-bord");
+  const [accountingMenuOpen, setAccountingMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [infoMenuOpen, setInfoMenuOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
@@ -93,6 +98,8 @@ export default function Home() {
   const [error, setError] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [userSubmitting, setUserSubmitting] = useState(false);
+  const [accountSubmitting, setAccountSubmitting] = useState(false);
+  const [budgetSubmitting, setBudgetSubmitting] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editingActivity, setEditingActivity] = useState<Activite | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -109,6 +116,21 @@ export default function Home() {
   const [echeances, setEcheances] = useState<Echeance[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
   const [rapport, setRapport] = useState<Rapport | null>(null);
+  const [comptesComptables, setComptesComptables] = useState<CompteComptable[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [rapportFinancier, setRapportFinancier] = useState<RapportFinancier | null>(null);
+  const [financeFilters, setFinanceFilters] = useState({ annee: String(new Date().getFullYear()), mois: "", activite_id: "", utilisateur_id: "" });
+  const [accountDraft, setAccountDraft] = useState({ code: "", nom: "", classe: "depense", description: "" });
+  const [editingAccount, setEditingAccount] = useState<CompteComptable | null>(null);
+  const [accountFormOpen, setAccountFormOpen] = useState(false);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [accountClassFilter, setAccountClassFilter] = useState("all");
+  const accountImportRef = useRef<HTMLInputElement>(null);
+  const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
+  const [budgetSearch, setBudgetSearch] = useState("");
+  const [budgetActivityFilter, setBudgetActivityFilter] = useState("");
+  const [budgetFormOpen, setBudgetFormOpen] = useState(false);
+  const [budgetDraft, setBudgetDraft] = useState({ annee: String(new Date().getFullYear()), mois: "", activite_id: "", categorie_id: "", montant_prevu: "", libelle: "" });
   const [rapportsArchives, setRapportsArchives] = useState<RapportInstantane[]>([]);
   const [utilisateurs, setUtilisateurs] = useState<User[]>([]);
   const [typesActivites, setTypesActivites] = useState<TypeActivite[]>([]);
@@ -138,7 +160,7 @@ export default function Home() {
   const [mounted, setMounted] = useState(false);
 
   const t = (key: Parameters<typeof getTranslation>[1]) => getTranslation(lang, key);
-  const can = (slug: string) => Boolean(user?.role?.permissions?.some((permission) => permission.slug === slug));
+  const can = (slug: string) => ["proprietaire", "super-admin-plateformes"].includes(user?.role?.slug ?? "") || Boolean(user?.role?.permissions?.some((permission) => permission.slug === slug));
   const canDeleteUsers = ["proprietaire", "super-admin-plateformes"].includes(user?.role?.slug ?? "");
   const canAny = (...slugs: string[]) => slugs.some(can);
   const routePermissions: Record<string, string[]> = {
@@ -149,7 +171,7 @@ export default function Home() {
     "types-activites": ["voir-types-activites", "gerer-les-types-d-activites"], utilisateurs: ["voir-utilisateurs", "gerer-les-utilisateurs", "gerer-les-roles-et-permissions"],
     roles: ["gerer-les-roles-et-permissions"], permissions: ["gerer-les-roles-et-permissions"], notifications: ["voir-notifications"],
     audit: ["voir-audit"], parametres: ["voir-parametres", "gerer-les-parametres"], "info-plateforme": ["voir-plateformes", "gerer-les-plateformes"],
-    infos: ["voir-plateformes", "gerer-les-plateformes"],
+    infos: ["voir-plateformes", "gerer-les-plateformes"], "plan-comptable": ["voir-plan-comptable", "gerer-plan-comptable"], budgets: ["voir-budgets", "gerer-budgets"], "rapports-financiers": ["voir-rapports-financiers"],
   };
   const canOpenRoute = (key: string) => !routePermissions[key] || canAny(...routePermissions[key]);
 
@@ -423,6 +445,9 @@ export default function Home() {
         setRapport(bilan.donnees);
         setRapportsArchives(archives.donnees.data);
       }
+      if (nextRoute === "plan-comptable") setComptesComptables((await api<{ donnees: CompteComptable[] }>("comptabilite/plan")).donnees);
+      if (nextRoute === "budgets") setBudgets((await api<{ donnees: Budget[] }>(`comptabilite/budgets?annee=${financeFilters.annee}${financeFilters.mois ? `&mois=${financeFilters.mois}` : ""}`)).donnees);
+      if (nextRoute === "rapports-financiers") await chargerRapportFinancier();
       if (nextRoute === "types-activites") setTypesActivites((await api<{ donnees: TypeActivite[] }>("types-activites")).donnees);
       if (nextRoute === "utilisateurs") setUtilisateurs((await api<{ donnees: User[] }>("utilisateurs")).donnees);
       if (nextRoute === "roles") {
@@ -446,6 +471,71 @@ export default function Home() {
         setSelectedPaymentDays([]);
       }
     });
+  }
+
+  async function chargerRapportFinancier() {
+    const params = new URLSearchParams(Object.fromEntries(Object.entries(financeFilters).filter(([, value]) => value)));
+    setRapportFinancier((await api<{ donnees: RapportFinancier }>(`comptabilite/rapports?${params}`)).donnees);
+  }
+
+  async function sauvegarderCompte(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!can("gerer-plan-comptable") || accountSubmitting) return;
+    setAccountSubmitting(true);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const categoriesValue = formData.get("categorie_ids");
+    const categorieIds = typeof categoriesValue === "string" && categoriesValue ? categoriesValue.split(",").map(Number).filter(Number.isFinite) : [];
+    const payload = { ...Object.fromEntries(formData), categorie_ids: categorieIds };
+    try {
+      if (isDisconnected) { queueOfflineWrite(editingAccount ? `comptabilite/plan/${editingAccount.id}` : "comptabilite/plan", editingAccount ? "PUT" : "POST", { ...payload, actif: editingAccount?.actif ?? true }, "gerer-plan-comptable"); showToast(t("operationQueued")); }
+      else { await api(editingAccount ? `comptabilite/plan/${editingAccount.id}` : "comptabilite/plan", { method: editingAccount ? "PUT" : "POST", body: JSON.stringify({ ...payload, actif: editingAccount?.actif ?? true }) }); showToast(t("saved")); }
+      if (!isDisconnected) setComptesComptables((await api<{ donnees: CompteComptable[] }>("comptabilite/plan")).donnees);
+      setEditingAccount(null);
+      setAccountFormOpen(false);
+      form.reset();
+    } catch (error) { showToast(error instanceof Error ? error.message : t("saveFailed")); }
+    finally { setAccountSubmitting(false); }
+  }
+
+  async function sauvegarderBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!can("gerer-budgets") || budgetSubmitting) return;
+    setBudgetSubmitting(true);
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const raw = Object.fromEntries(formData);
+    const categoriesValue = formData.get("categorie_ids");
+    const categorieIds = typeof categoriesValue === "string" && categoriesValue ? categoriesValue.split(",").map(Number).filter(Number.isFinite) : [];
+    const payload = { ...raw, annee: Number(raw.annee), mois: raw.mois ? Number(raw.mois) : null, activite_id: raw.activite_id ? Number(raw.activite_id) : null, categorie_id: categorieIds[0] ?? null, categorie_ids: categorieIds, montant_prevu: Number(raw.montant_prevu) };
+    try {
+      if (isDisconnected) { queueOfflineWrite(editingBudget ? `comptabilite/budgets/${editingBudget.id}` : "comptabilite/budgets", editingBudget ? "PUT" : "POST", payload, "gerer-budgets"); showToast(t("operationQueued")); }
+      else { await api(editingBudget ? `comptabilite/budgets/${editingBudget.id}` : "comptabilite/budgets", { method: editingBudget ? "PUT" : "POST", body: JSON.stringify(payload) }); showToast(t("saved")); }
+      if (!isDisconnected) setBudgets((await api<{ donnees: Budget[] }>(`comptabilite/budgets?annee=${financeFilters.annee}`)).donnees);
+      setEditingBudget(null);
+      setBudgetFormOpen(false);
+      form.reset();
+    } catch (error) { showToast(error instanceof Error ? error.message : t("saveFailed")); }
+    finally { setBudgetSubmitting(false); }
+  }
+
+  async function importerPlanComptable(file?: File) {
+    if (!file || !can("gerer-plan-comptable")) return;
+    const lines = (await file.text()).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const rows = lines.slice(/^\s*(code|numero|num[eé]ro)\s*[,;]/i.test(lines[0] ?? "") ? 1 : 0);
+    let imported = 0;
+    for (const row of rows) {
+      const [code = "", nom = "", classe = "depense"] = row.split(/[;,]/).map((value) => value.trim().replace(/^\"|\"$/g, ""));
+      if (!code || !nom) continue;
+      const payload = { code, nom, classe: ["actif", "passif", "capital", "revenu", "depense"].includes(classe.toLowerCase()) ? classe.toLowerCase() : "depense", actif: true };
+      if (isDisconnected) queueOfflineWrite("comptabilite/plan", "POST", payload, "gerer-plan-comptable");
+      else await api("comptabilite/plan", { method: "POST", body: JSON.stringify(payload) });
+      imported++;
+    }
+    if (!isDisconnected) setComptesComptables((await api<{ donnees: CompteComptable[] }>("comptabilite/plan")).donnees);
+    else setOfflineQueue(getOfflineQueue(user!.id));
+    showToast(`${imported} ${t("accountsImported")}`);
+    if (accountImportRef.current) accountImportRef.current.value = "";
   }
 
   async function login(event: FormEvent<HTMLFormElement>) {
@@ -772,42 +862,54 @@ export default function Home() {
     finally { setDeletingRecord(null); }
   }
 
+  async function deleteAccountingRecord(kind: "comptabilite/plan" | "comptabilite/budgets", id: number) {
+    const permission = kind.endsWith("plan") ? "gerer-plan-comptable" : "gerer-budgets";
+    if (!can(permission)) return;
+    const result = await Swal.fire({ title: t("deleteRecordTitle"), text: t("deleteRecordText"), icon: "warning", showCancelButton: true, confirmButtonText: t("delete"), cancelButtonText: t("cancel"), width: 360, background: "var(--surface)", color: "var(--text)" });
+    if (!result.isConfirmed) return;
+    if (isDisconnected) { queueOfflineWrite(`${kind}/${id}`, "DELETE", null, permission); showToast(t("operationQueued")); return; }
+    try { await api(`${kind}/${id}`, { method: "DELETE" }); await chargerRoute(route); showToast(t("recordDeleted")); }
+    catch (error) { showToast(error instanceof Error ? error.message : t("deleteError")); }
+  }
+
   async function submitMouvementArticle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!can("gerer-l-inventaire")) { showToast(t("permissionDenied")); return; }
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
     const articleIds = String(data.article_id ?? "").split(",").filter(Boolean);
     const articleId = articleIds[0];
     if (isDisconnected) {
       queueOfflineWrite(`inventaire/${articleId}/mouvements`, "POST", { ...data, article_inventaire_id: articleIds }, "gerer-l-inventaire");
-      event.currentTarget.reset();
+      form.reset();
       return;
     }
     try {
       await api(`inventaire/${articleId}/mouvements`, { method: "POST", body: JSON.stringify({ ...data, article_inventaire_id: articleIds }) });
     } catch (err) {
-      if (isNetworkFailure(err)) { queueOfflineWrite(`inventaire/${articleId}/mouvements`, "POST", { ...data, article_inventaire_id: articleIds }, "gerer-l-inventaire"); event.currentTarget.reset(); return; }
+      if (isNetworkFailure(err)) { queueOfflineWrite(`inventaire/${articleId}/mouvements`, "POST", { ...data, article_inventaire_id: articleIds }, "gerer-l-inventaire"); form.reset(); return; }
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); return;
     }
-    event.currentTarget.reset();
+    form.reset();
     await chargerRoute("inventaire");
   }
 
   async function submitTypeActivite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!can("gerer-les-types-d-activites")) { showToast(t("permissionDenied")); return; }
-    const data = Object.fromEntries(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
     const payload = { ...data, a_versement_recurrent: data.a_versement_recurrent === "on", actif: true, schema_champs: parseSchema(String(data.schema_champs ?? "")) };
     if (isDisconnected) {
       queueOfflineWrite("types-activites", "POST", payload, "gerer-les-types-d-activites");
-      event.currentTarget.reset(); return;
+      form.reset(); return;
     }
     try { await api("types-activites", { method: "POST", body: JSON.stringify(payload) }); }
     catch (err) {
-      if (isNetworkFailure(err)) { queueOfflineWrite("types-activites", "POST", payload, "gerer-les-types-d-activites"); event.currentTarget.reset(); return; }
+      if (isNetworkFailure(err)) { queueOfflineWrite("types-activites", "POST", payload, "gerer-les-types-d-activites"); form.reset(); return; }
       await Swal.fire({ title: t("saveError"), text: err instanceof Error ? err.message : "Erreur API", icon: "error", width: 360 }); return;
     }
-    event.currentTarget.reset();
+    form.reset();
     await chargerBase();
     await chargerRoute("types-activites");
   }
@@ -1302,10 +1404,12 @@ export default function Home() {
           <nav>
             {routes.filter(([key]) => canOpenRoute(key)).map(([key, label, icon]) => {
               const isUsersRoot = key === "utilisateurs";
+              const isAccountingRoot = key === "comptabilite";
               const usersActive = route === "utilisateurs" || route === "roles" || route === "permissions";
               return (
-              <div key={key} className={key === "infos" || isUsersRoot ? "nav-item-with-popover" : undefined}>
+              <div key={key} className={key === "infos" || isUsersRoot || isAccountingRoot ? "nav-item-with-popover" : undefined}>
                 <button className={`${(route === key || (isUsersRoot && usersActive)) ? "active" : ""} ${(isUsersRoot || key === "infos") ? "nav-parent" : ""}`} onClick={() => {
+                  if (isAccountingRoot) { setAccountingMenuOpen((value) => !value); return; }
                   if (isUsersRoot) {
                     setUsersMenuOpen((value) => !value);
                     return;
@@ -1315,7 +1419,10 @@ export default function Home() {
                     return;
                   }
                   openRoute(key);
-                }} title={t(label)} aria-label={t(label)} aria-expanded={isUsersRoot ? usersMenuOpen : key === "infos" ? infoMenuOpen : undefined}><span>{icon}</span><span className="nav-label">{t(label as any)}</span>{(isUsersRoot || key === "infos") && <span className={`nav-chevron ${(isUsersRoot ? usersMenuOpen : infoMenuOpen) ? "is-open" : ""}`} aria-hidden="true" />}</button>
+                }} title={t(label)} aria-label={t(label)} aria-expanded={isUsersRoot ? usersMenuOpen : key === "infos" ? infoMenuOpen : isAccountingRoot ? accountingMenuOpen : undefined}><span>{icon}</span><span className="nav-label">{t(label as any)}</span>{(isUsersRoot || key === "infos" || isAccountingRoot) && <span className={`nav-chevron ${(isUsersRoot ? usersMenuOpen : key === "infos" ? infoMenuOpen : accountingMenuOpen) ? "is-open" : ""}`} aria-hidden="true" />}</button>
+                {isAccountingRoot && accountingMenuOpen && <div className="subnav" role="menu" aria-label={t("accounting")}>
+                  {([["plan-comptable", "chartOfAccounts"], ["budgets", "budgets"], ["rapports-financiers", "financialReports"]] as const).filter(([child]) => canOpenRoute(child)).map(([child, labelKey]) => <button type="button" key={child} className={route === child ? "active" : ""} onClick={() => { setAccountingMenuOpen(false); openRoute(child); }}>{t(labelKey)}</button>)}
+                </div>}
                 {isUsersRoot && usersMenuOpen && (
                   <div className="subnav" role="menu" aria-label={t("usersMenu")}>
                     <button type="button" className={route === "utilisateurs" ? "active" : ""} onClick={() => openRoute("utilisateurs")}>{t("users")}</button>
@@ -1424,6 +1531,100 @@ export default function Home() {
     if (!user) return null;
     if (!canOpenRoute(route)) return <PageTitle title={t("permissionDenied") as string} subtitle={t("permissionDeniedDescription") as string} />;
     const resume = dashboard.resume;
+
+    if (route === "plan-comptable") {
+      const accountClasses = ["all", "actif", "passif", "revenu", "depense"];
+      const classForAccount = (item: CompteComptable) => item.classe === "capital" ? "passif" : item.classe;
+      const filteredAccounts = comptesComptables.filter((item) => {
+        const matchesClass = accountClassFilter === "all" || classForAccount(item) === accountClassFilter;
+        const needle = accountSearch.trim().toLocaleLowerCase();
+        return matchesClass && (!needle || `${item.code} ${item.nom}`.toLocaleLowerCase().includes(needle));
+      });
+      const activeAccountCount = comptesComptables.filter((item) => item.actif).length;
+      const accountsWithBalance = comptesComptables.filter((item) => Number(item.solde ?? 0) !== 0).length;
+      const accountClassRows = ([
+        ["actif", t("accountAssets"), comptesComptables.filter((item) => classForAccount(item) === "actif").length],
+        ["passif", t("accountLiabilities"), comptesComptables.filter((item) => classForAccount(item) === "passif").length],
+        ["revenu", t("accountRevenues"), comptesComptables.filter((item) => classForAccount(item) === "revenu").length],
+        ["depense", t("accountExpenses"), comptesComptables.filter((item) => classForAccount(item) === "depense").length],
+      ] as const);
+      const maxAccountClassCount = Math.max(1, ...accountClassRows.map((row) => row[2]));
+      return <div className="chart-of-accounts-page">
+        <div className="accounts-breadcrumb"><span>{t("home")}</span><b>›</b><span>{t("finance")}</span><b>›</b><span>{t("accounting")}</span><b>›</b><strong>{t("chartOfAccounts")}</strong></div>
+        <div className="accounts-heading"><div><h1>{t("chartOfAccounts")}</h1><p>{t("chartOfAccountsSubtitle")}</p></div><div className="accounts-heading-actions"><button className="btn secondary" type="button" onClick={() => accountImportRef.current?.click()}><span aria-hidden="true">⇧</span>{t("importAccounts")}</button><input ref={accountImportRef} type="file" accept=".csv,text/csv" hidden onChange={(event) => void importerPlanComptable(event.target.files?.[0])} />{can("gerer-plan-comptable") && <button className="btn primary" type="button" onClick={() => { setEditingAccount(null); setAccountFormOpen((open) => !open); }}>＋ {t("newAccount")}</button>}</div></div>
+        <section className="finance-stat-grid" aria-label={t("accountOverview")}>
+          <Card label={t("accountsList")} value={comptesComptables.length} />
+          <Card label={t("activeAccounts")} value={activeAccountCount} />
+          <Card label={t("accountsWithBalance")} value={accountsWithBalance} />
+          <Card label={t("balance")} value={money(comptesComptables.reduce((sum, item) => sum + Number(item.solde ?? 0), 0))} />
+        </section>
+        {!accountFormOpen && <section className="finance-detail-grid">
+          <div className="finance-detail-panel"><div className="finance-detail-heading"><div><h2>{t("classDistribution")}</h2><p>{t("accountCount").replace("{{count}}", String(comptesComptables.length))}</p></div></div><div className="account-class-chart">{accountClassRows.map(([key, label, count]) => <div className="account-class-row" key={key}><span>{label}</span><div className="account-class-track"><i style={{ width: `${count / maxAccountClassCount * 100}%` }} /></div><strong>{count}</strong></div>)}</div></div>
+          <div className="finance-detail-panel account-health-panel"><div className="finance-detail-heading"><div><h2>{t("accountOverview")}</h2><p>{t("chartOfAccountsSubtitle")}</p></div></div><div className="account-health-number">{comptesComptables.length ? Math.round(activeAccountCount / comptesComptables.length * 100) : 0}<small>%</small></div><div className="account-health-track"><i style={{ width: `${comptesComptables.length ? activeAccountCount / comptesComptables.length * 100 : 0}%` }} /></div><div className="account-health-foot"><span>{t("activeAccounts")}</span><strong>{activeAccountCount} / {comptesComptables.length}</strong></div></div>
+        </section>}
+        {accountFormOpen && can("gerer-plan-comptable") && <div className="finance-form-layout">
+          <Panel title={t(editingAccount ? "editAccount" : "addAccount")}><form key={editingAccount?.id ?? "new-account"} className="form compact account-edit-form" onSubmit={sauvegarderCompte}>
+            <input name="code" placeholder={t("accountCode")} required maxLength={30} defaultValue={editingAccount?.code} />
+            <input name="nom" placeholder={t("accountName")} required defaultValue={editingAccount?.nom} />
+            <select name="classe" defaultValue={editingAccount?.classe ?? "depense"}>{[["actif", "accountAsset"], ["passif", "accountLiability"], ["capital", "accountEquity"], ["revenu", "accountIncome"], ["depense", "accountExpense"]].map(([value, label]) => <option key={value} value={value}>{t(label as any)}</option>)}</select>
+            <ReactSelect className="koue-multi-select account-category-select" classNamePrefix="koue-select" name="categorie_ids" aria-label={t("assignCategories")} isMulti isSearchable closeMenuOnSelect={false} placeholder={t("assignCategories")} noOptionsMessage={() => t("noData")} options={refs.categories_transactions.map((item) => ({ value: String(item.id), label: item.nom }))} defaultValue={editingAccount?.categories?.map((item) => ({ value: String(item.id), label: item.nom }))} />
+            <input name="description" placeholder={t("description")} defaultValue={editingAccount?.description ?? ""} />
+            <div className="finance-form-actions"><button className="btn primary" disabled={accountSubmitting} aria-busy={accountSubmitting}>{accountSubmitting && <span className="user-save-spinner" aria-hidden="true" />}{accountSubmitting ? t("saving") : t("save")}</button><button className="btn secondary" type="button" disabled={accountSubmitting} onClick={() => { setEditingAccount(null); setAccountFormOpen(false); }}>{t("cancel")}</button></div>
+          </form></Panel>
+          <aside className="finance-form-aside"><div className="finance-detail-heading"><div><h2>{t("classDistribution")}</h2><p>{t("accountCount").replace("{{count}}", String(comptesComptables.length))}</p></div></div><div className="account-class-chart">{accountClassRows.map(([key, label, count]) => <div className="account-class-row" key={key}><span>{label}</span><div className="account-class-track"><i style={{ width: `${count / maxAccountClassCount * 100}%` }} /></div><strong>{count}</strong></div>)}</div><div className="account-form-note"><strong>{activeAccountCount} / {comptesComptables.length}</strong><span>{t("activeAccounts")}</span></div></aside>
+        </div>}
+        <section className="accounts-table-panel"><div className="accounts-panel-head"><div><h2>{t("chartOfAccounts")}</h2><p>{t("accountCount").replace("{{count}}", String(filteredAccounts.length))}</p></div><div className="accounts-tools"><label className="accounts-search"><span aria-hidden="true">⌕</span><input value={accountSearch} onChange={(event) => setAccountSearch(event.target.value)} placeholder={t("searchAccounts")} aria-label={t("searchAccounts")} /></label><button className="accounts-icon-btn" type="button" title={t("exportAccounts")} onClick={() => { const csv = ["code,nom,classe,solde", ...filteredAccounts.map((item) => `${item.code},\"${item.nom.replaceAll("\"", "\"\"")}\",${item.classe},${item.solde ?? 0}`)].join("\n"); const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); link.download = "plan-comptable.csv"; link.click(); URL.revokeObjectURL(link.href); }}>↓</button></div></div>
+          <div className="accounts-tabs" role="tablist">{accountClasses.map((value) => { const count = value === "all" ? comptesComptables.length : comptesComptables.filter((item) => classForAccount(item) === value).length; const label = value === "all" ? t("all") : value === "actif" ? t("accountAssets") : value === "passif" ? t("accountLiabilities") : value === "revenu" ? t("accountRevenues") : t("accountExpenses"); return <button role="tab" aria-selected={accountClassFilter === value} className={accountClassFilter === value ? "active" : ""} key={value} onClick={() => setAccountClassFilter(value)}>{label}<small>{count}</small></button>; })}</div>
+          <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>{t("accountCode")}</th><th>{t("accountName")}</th><th>{t("status")}</th><th>{t("balance")}</th><th aria-label={t("actions")} /></tr></thead><tbody>{filteredAccounts.map((item) => <tr key={item.id}><td className="account-code">{item.code}</td><td className="account-name">{item.nom}</td><td><span className={`account-status ${item.actif ? "is-active" : "is-inactive"}`}>{t(item.actif ? "userActive" : "userInactive")}</span></td><td className="account-balance">{money(item.solde ?? 0)}</td><td className="account-row-actions">{can("gerer-plan-comptable") && <><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => { setEditingAccount(item); setAccountFormOpen(true); }} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteAccountingRecord("comptabilite/plan", item.id)} /></>}</td></tr>)}{!filteredAccounts.length && <tr><td className="accounts-empty" colSpan={5}>{t("noData")}</td></tr>}</tbody></table></div>
+        </section>
+      </div>;
+    }
+
+    if (route === "budgets") {
+      const filteredBudgets = budgets.filter((item) => (!budgetActivityFilter || String(item.activite_id ?? "") === budgetActivityFilter) && `${item.activite?.nom ?? ""} ${(item.categories ?? []).map((category) => category.nom).join(" ")} ${item.categorie?.nom ?? ""} ${item.compte?.nom ?? ""} ${item.libelle ?? ""}`.toLocaleLowerCase().includes(budgetSearch.trim().toLocaleLowerCase()));
+      const planned = filteredBudgets.reduce((sum, item) => sum + Number(item.montant_prevu), 0);
+      const spent = filteredBudgets.reduce((sum, item) => sum + Number(item.consomme ?? 0), 0);
+      const remaining = planned - spent;
+      return <div className="chart-of-accounts-page budget-page">
+        <div className="accounts-breadcrumb"><span>{t("home")}</span><b>›</b><span>{t("finance")}</span><b>›</b><span>{t("accounting")}</span><b>›</b><strong>{t("budgets")}</strong></div>
+        <div className="accounts-heading"><div><h1>{t("budgets")}</h1><p>{t("budgetsSubtitle")}</p></div>{can("gerer-budgets") && <button className="btn primary" type="button" onClick={() => { setEditingBudget(null); setBudgetFormOpen((open) => !open); }}>＋ {t("addBudget")}</button>}</div>
+        {budgetFormOpen && can("gerer-budgets") && <div className="finance-form-layout">
+          <Panel title={t(editingBudget ? "editBudget" : "addBudget")}><form key={editingBudget?.id ?? "new-budget"} className="form compact account-edit-form" onSubmit={sauvegarderBudget}>
+            <input name="annee" type="number" defaultValue={editingBudget?.annee ?? financeFilters.annee} required />
+            <select name="mois" defaultValue={editingBudget?.mois ?? ""}><option value="">{t("allMonths")}</option>{Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{t(`month${i + 1}`)}</option>)}</select>
+            <select name="activite_id" defaultValue={editingBudget?.activite_id ?? ""}><option value="">{t("allActivities")}</option>{refs.activites.map((item) => <option key={item.id} value={item.id}>{item.nom}</option>)}</select>
+            <ReactSelect className="koue-multi-select account-category-select" classNamePrefix="koue-select" name="categorie_ids" aria-label={t("allCategories")} isMulti isSearchable closeMenuOnSelect={false} placeholder={t("allCategories")} noOptionsMessage={() => t("noData")} options={refs.categories_transactions.map((item) => ({ value: String(item.id), label: item.nom }))} defaultValue={(editingBudget?.categories?.length ? editingBudget.categories : editingBudget?.categorie ? [editingBudget.categorie] : []).map((item) => ({ value: String(item.id), label: item.nom }))} />
+            <input name="montant_prevu" type="number" step="0.01" min="0.01" placeholder={t("plannedAmount")} required defaultValue={editingBudget?.montant_prevu} />
+            <input name="libelle" placeholder={t("description")} defaultValue={editingBudget?.libelle ?? ""} />
+            <div className="finance-form-actions"><button className="btn primary" disabled={budgetSubmitting} aria-busy={budgetSubmitting}>{budgetSubmitting && <span className="user-save-spinner" aria-hidden="true" />}{budgetSubmitting ? t("saving") : t("save")}</button><button className="btn secondary" type="button" disabled={budgetSubmitting} onClick={() => { setEditingBudget(null); setBudgetFormOpen(false); }}>{t("cancel")}</button></div>
+          </form></Panel>
+          <aside className="finance-form-aside"><div className="finance-detail-heading"><div><h2>{t("budgetProgress")}</h2><p>{t("budgetProgressSubtitle")}</p></div></div><div className="budget-form-total"><span>{t("plannedAmount")}</span><strong>{money(planned)}</strong></div>{filteredBudgets.length ? filteredBudgets.slice(0, 5).map((item) => { const ratio = Number(item.montant_prevu) > 0 ? Number(item.consomme ?? 0) / Number(item.montant_prevu) : 0; const categoryNames = item.categories?.map((category) => category.nom).join(", "); const label = item.activite?.nom ?? categoryNames ?? item.categorie?.nom ?? item.compte?.nom ?? item.libelle ?? t("budgetWithoutActivity"); return <div className="budget-form-chart-row" key={item.id}><div><strong>{label}</strong><span>{money(item.consomme ?? 0)} / {money(item.montant_prevu)}</span></div><div className="budget-form-chart-track"><i className={ratio >= 1 ? "is-over" : ""} style={{ width: `${Math.min(100, Math.max(0, ratio * 100))}%` }} /></div></div>; }) : <p className="finance-empty">{t("noFinancialData")}</p>}</aside>
+        </div>}
+        <div className="finance-stat-grid budget-summary-cards"><Card label={t("plannedAmount")} value={money(planned)} /><Card label={t("spent")} value={money(spent)} /><Card label={t("remaining")} value={money(remaining)} /><Card label={t("budgetUsage")} value={`${planned > 0 ? Math.round(spent / planned * 100) : 0}%`} /><Card label={t("budgetCount")} value={filteredBudgets.length} /><Card label={t("budgetAlerts")} value={filteredBudgets.filter((item) => Number(item.montant_prevu) > 0 && Number(item.consomme ?? 0) >= Number(item.montant_prevu) * .8).length} /></div>
+        <section className="budget-overview-panel"><div className="accounts-panel-head"><div><h2>{t("budgetProgress")}</h2><p>{t("budgetProgressSubtitle")}</p></div><form className="budget-filters" onSubmit={(event) => { event.preventDefault(); void chargerRoute("budgets"); }}><input aria-label={t("year")} type="number" value={financeFilters.annee} onChange={(event) => setFinanceFilters((f) => ({ ...f, annee: event.target.value }))} /><select aria-label={t("month")} value={financeFilters.mois} onChange={(event) => setFinanceFilters((f) => ({ ...f, mois: event.target.value }))}><option value="">{t("allMonths")}</option>{Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{t(`month${i + 1}`)}</option>)}</select><button className="btn secondary">{t("filter")}</button></form></div>
+          <div className="budget-progress-list">{filteredBudgets.map((item) => { const ratio = Number(item.montant_prevu) > 0 ? Number(item.consomme ?? 0) / Number(item.montant_prevu) : 0; const used = Math.min(20, Math.round(Math.min(1, ratio) * 20)); const categoryLabel = item.categories?.length ? item.categories.map((category) => category.nom).join(", ") : item.categorie?.nom; const label = item.activite?.nom ?? item.compte?.nom ?? categoryLabel ?? item.libelle ?? t("budgetWithoutActivity"); return <div className="budget-progress-row" key={item.id}><div className="budget-progress-heading"><strong>{label} · {item.mois ? t(`month${item.mois}`) : t("allMonths")} {item.annee}</strong><span>{Math.round(ratio * 100)}% · {money(item.consomme ?? 0)} / {money(item.montant_prevu)}</span></div><div className="budget-segments" aria-label={`${Math.round(ratio * 100)}% ${t("budgetUsage")}`}>{Array.from({ length: 20 }, (_, index) => <span key={index} className={index < used ? (ratio > 1 ? "is-over" : "is-spent") : "is-free"} />)}</div></div>; })}</div>
+          <div className="budget-legend"><span><i className="is-spent" />{t("spent")}</span><span><i className="is-free" />{t("remaining")}</span><span><i className="is-over" />{t("overBudget")}</span></div>
+        </section>
+        <section className="accounts-table-panel budget-recent-panel"><div className="accounts-panel-head"><div><h2>{t("recentBudgets")}</h2><p>{t("budgetRecentSubtitle")}</p></div><div className="accounts-tools"><label className="accounts-search"><span aria-hidden="true">⌕</span><input value={budgetSearch} onChange={(event) => setBudgetSearch(event.target.value)} placeholder={t("filterBudgets")} /></label><select aria-label={t("activity")} value={budgetActivityFilter} onChange={(event) => setBudgetActivityFilter(event.target.value)}><option value="">{t("allActivities")}</option>{refs.activites.map((item) => <option key={item.id} value={item.id}>{item.nom}</option>)}</select><button className="accounts-icon-btn" type="button" title={t("exportBudgets")} onClick={() => { const csv = ["periode,activite,categorie,prevu,depense,solde", ...filteredBudgets.map((item) => `${item.annee}-${item.mois ?? "annuel"},\"${item.activite?.nom ?? ""}\",\"${item.categorie?.nom ?? item.compte?.nom ?? ""}\",${item.montant_prevu},${item.consomme ?? 0},${item.solde ?? 0}`)].join("\n"); const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); link.download = "budgets.csv"; link.click(); URL.revokeObjectURL(link.href); }}>↓</button></div></div><Table loading={loading} heads={[t("period"), t("activity"), t("category"), t("plannedAmount"), t("spent"), t("remaining"), t("actions")]} rows={filteredBudgets.map((item) => [`${item.mois ? t(`month${item.mois}`) : t("allMonths")} ${item.annee}`, item.activite?.nom ?? "—", item.categorie?.nom ?? item.compte?.nom ?? "—", money(item.montant_prevu), money(item.consomme ?? 0), money(item.solde ?? 0), can("gerer-budgets") ? <ActionGroup key={item.id}><IconButton icon="edit" label={t("edit")} tone="warning" onClick={() => { setEditingBudget(item); setBudgetFormOpen(true); }} /><IconButton icon="delete" label={t("delete")} tone="danger" onClick={() => void deleteAccountingRecord("comptabilite/budgets", item.id)} /></ActionGroup> : "-"])} /></section>
+      </div>;
+    }
+
+    if (route === "rapports-financiers") {
+      const monthlyRows = rapportFinancier?.mensuel ?? [];
+      const maxMonthlyValue = Math.max(1, ...monthlyRows.flatMap((row) => [row.revenus, row.depenses]));
+      const topActivity = [...(rapportFinancier?.activites ?? [])].sort((a, b) => (b.revenus - b.depenses) - (a.revenus - a.depenses))[0];
+      const expenseShare = (rapportFinancier?.totaux.revenus ?? 0) > 0 ? Math.round((rapportFinancier?.totaux.depenses ?? 0) / (rapportFinancier?.totaux.revenus ?? 1) * 100) : 0;
+      return <div className="financial-reports-page">
+      <PageTitle title={t("financialReports")} subtitle={t("financialReportsSubtitle")} />
+      <form className="filter-row finance-report-filters" onSubmit={(event) => { event.preventDefault(); void chargerRapportFinancier(); }}><input aria-label={t("year")} type="number" value={financeFilters.annee} onChange={(event) => setFinanceFilters((f) => ({ ...f, annee: event.target.value }))} /><select aria-label={t("month")} value={financeFilters.mois} onChange={(event) => setFinanceFilters((f) => ({ ...f, mois: event.target.value }))}><option value="">{t("allMonths")}</option>{Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{t(`month${i + 1}`)}</option>)}</select><select aria-label={t("activity")} value={financeFilters.activite_id} onChange={(event) => setFinanceFilters((f) => ({ ...f, activite_id: event.target.value }))}><option value="">{t("allActivities")}</option>{refs.activites.map((item) => <option key={item.id} value={item.id}>{item.nom}</option>)}</select><select aria-label={t("user")} value={financeFilters.utilisateur_id} onChange={(event) => setFinanceFilters((f) => ({ ...f, utilisateur_id: event.target.value }))}><option value="">{t("allUsers")}</option>{refs.utilisateurs.map((item) => <option key={item.id} value={item.id}>{item.nom}</option>)}</select><button className="btn primary">{t("filter")}</button></form>
+      <div className="finance-stat-grid"><Card label={t("income")} value={money(rapportFinancier?.totaux.revenus)} /><Card label={t("decaissements")} value={money(rapportFinancier?.totaux.depenses)} /><Card label={t("result")} value={money(rapportFinancier?.totaux.resultat)} /><Card label={t("transactions")} value={rapportFinancier?.totaux.transactions ?? 0} /><Card label={t("expenseRatio")} value={`${expenseShare}%`} /><Card label={t("reportActivityCount")} value={rapportFinancier?.activites.length ?? 0} /></div>
+      <section className="finance-detail-grid report-chart-grid"><div className="finance-detail-panel report-monthly-panel"><div className="finance-detail-heading"><div><h2>{t("monthlyTrend")}</h2><p>{t("incomeExpenseComparison")}</p></div></div>{monthlyRows.length ? <div className="finance-bars">{monthlyRows.map((item) => <div className="finance-bar-item" key={item.periode}><span>{item.periode}</span><div><i title={t("income")} style={{ width: `${Math.max(2, item.revenus / maxMonthlyValue * 100)}%` }} /><b title={t("decaissements")} style={{ width: `${Math.max(2, item.depenses / maxMonthlyValue * 100)}%` }} /></div><small>{money(item.revenus - item.depenses)}</small></div>)}</div> : <p className="finance-empty">{t("noFinancialData")}</p>}<div className="budget-legend"><span><i className="is-spent" />{t("income")}</span><span><i className="is-over" />{t("decaissements")}</span></div></div>
+        <div className="finance-detail-panel report-highlights-panel"><div className="finance-detail-heading"><div><h2>{t("reportHighlights")}</h2><p>{t("financialReportsSubtitle")}</p></div></div><div className="report-highlight-item"><span>{t("bestActivity")}</span><strong>{topActivity?.nom ?? "—"}</strong><small>{topActivity ? money(topActivity.revenus - topActivity.depenses) : t("noFinancialData")}</small></div><div className="report-highlight-item"><span>{t("transactions")}</span><strong>{rapportFinancier?.totaux.transactions ?? 0}</strong><small>{t("reportActivityCount")}: {rapportFinancier?.activites.length ?? 0}</small></div><div className="report-ratio-track"><i style={{ width: `${Math.min(100, expenseShare)}%` }} /></div><div className="account-health-foot"><span>{t("expenseRatio")}</span><strong>{expenseShare}%</strong></div></div></section>
+      <Panel title={t("byActivity")}><Table loading={loading} heads={[t("activity"), t("income"), t("decaissements"), t("result")]} rows={(rapportFinancier?.activites ?? []).map((item) => [item.nom, money(item.revenus), money(item.depenses), money(item.revenus - item.depenses)])} /></Panel>
+      <Panel title={t("byAccount")}><Table loading={loading} heads={[t("accountCode"), t("accountName"), t("income"), t("decaissements"), t("result")]} rows={(rapportFinancier?.comptes ?? []).map((item) => [item.code, item.nom, money(item.revenus), money(item.depenses), money(item.revenus - item.depenses)])} /></Panel>
+      <Panel title={t("byUser")}><Table loading={loading} heads={[t("user"), t("transactions"), t("income"), t("decaissements")]} rows={(rapportFinancier?.utilisateurs ?? []).map((item) => [item.nom, item.nombre, money(item.revenus), money(item.depenses)])} /></Panel>
+      </div>;
+    }
 
     if (route === "tableau-bord") {
       return <>

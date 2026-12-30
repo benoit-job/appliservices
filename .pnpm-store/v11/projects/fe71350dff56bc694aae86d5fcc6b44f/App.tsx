@@ -20,7 +20,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
-import { MultiSelect } from "react-native-element-dropdown";
+import { Dropdown, MultiSelect } from "react-native-element-dropdown";
 import Svg, { Defs, Ellipse, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { type Language, getTranslation } from "./translations";
 import { ApiError, api, checkApiConnectivity, clearToken, getToken, login, resolveApiAssetUrl, setToken } from "./src/api/client";
@@ -50,6 +50,9 @@ type AuditLog = { id: number; action: string; entite: string; entite_id?: number
 type RapportActivite = { id: number; code: string; nom: string; type_activite?: string; revenus: number; decaissements: number; resultat: number };
 type Rapport = { periode?: { debut: string; fin: string }; totaux?: { revenus: number; decaissements: number; resultat: number }; activites?: RapportActivite[] };
 type RapportInstantane = { id: number; plateforme_id?: number | null; periode_debut: string; periode_fin: string; donnees: Rapport; genere_par?: number | null };
+type CompteComptable = { id: number; code: string; nom: string; classe: string; description?: string | null; actif: boolean; solde?: number; categories_count?: number; categories?: Array<{ id: number; nom: string }> };
+type Budget = { id: number; annee: number; mois?: number | null; montant_prevu: string | number; consomme?: number; solde?: number; activite_id?: number | null; categorie_id?: number | null; libelle?: string | null; activite?: { nom: string } | null; categorie?: { id: number; nom: string } | null; categories?: Array<{ id: number; nom: string }>; compte?: { nom: string } | null };
+type RapportFinancier = { totaux: { revenus: number; depenses: number; resultat: number; transactions: number }; mensuel: Array<{ periode: string; revenus: number; depenses: number }>; activites: Array<{ id: number; nom: string; revenus: number; depenses: number }>; utilisateurs: Array<{ id: number | null; nom: string; nombre: number; revenus: number; depenses: number }>; comptes: Array<{ id: number | null; code: string; nom: string; revenus: number; depenses: number }> };
 type Parametre = { cle: string; valeur: string; description?: string };
 type ActivityPaymentDays = { id: number; nom: string; code: string; jours_versement?: string[] | null };
 type Dashboard = { resume?: Resume; activites?: Activite[]; transactions?: Transaction[]; echeances?: Echeance[]; graphiques?: Graphique[] };
@@ -62,6 +65,7 @@ const routes = [
   ["depenses", "expenses"],
   ["inventaire", "inventory"],
   ["rapports", "reports"],
+  ["comptabilite", "accounting"],
   ["types-activites", "typeActivities"],
   ["utilisateurs", "users"],
   ["audit", "audit"],
@@ -69,7 +73,7 @@ const routes = [
   ["parametres", "settings"],
 ] as const;
 
-type RouteKey = (typeof routes)[number][0] | "roles" | "permissions" | "notifications" | "info-plateforme" | "info-compte";
+type RouteKey = (typeof routes)[number][0] | "roles" | "permissions" | "notifications" | "info-plateforme" | "info-compte" | "plan-comptable" | "budgets" | "rapports-financiers";
 const linear = (value: number) => value;
 const today = () => new Date().toISOString().slice(0, 10);
 function transactionFormData(payload: Record<string, unknown>, receipt: ReceiptFile) {
@@ -158,13 +162,14 @@ export default function App() {
   const menuProgress = useRef(new Animated.Value(0)).current;
   const menuIconProgress = useRef(new Animated.Value(0)).current;
   const [usersMenuOpen, setUsersMenuOpen] = useState(false);
+  const [accountingMenuOpen, setAccountingMenuOpen] = useState(false);
   
   const [lang, setLang] = useState<Language>("fr");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifPopupOpen, setNotifPopupOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const t = (key: Parameters<typeof getTranslation>[1]) => getTranslation(lang, key);
-  const can = (slug: string) => Boolean(user?.role?.permissions?.some((permission) => permission.slug === slug));
+  const can = (slug: string) => ["proprietaire", "super-admin-plateformes"].includes(user?.role?.slug ?? "") || Boolean(user?.role?.permissions?.some((permission) => permission.slug === slug));
   const canDeleteUsers = ["proprietaire", "super-admin-plateformes"].includes(user?.role?.slug ?? "");
   const canAny = (...slugs: string[]) => slugs.some(can);
   const routePermissions: Partial<Record<RouteKey, string[]>> = {
@@ -176,6 +181,7 @@ export default function App() {
     roles: ["gerer-les-roles-et-permissions"], permissions: ["gerer-les-roles-et-permissions"], notifications: ["voir-notifications"],
     audit: ["voir-audit"], parametres: ["voir-parametres", "gerer-les-parametres"], "info-plateforme": ["voir-plateformes", "gerer-les-plateformes"],
     infos: ["voir-plateformes", "gerer-les-plateformes"],
+    "plan-comptable": ["voir-plan-comptable", "gerer-plan-comptable"], budgets: ["voir-budgets", "gerer-budgets"], "rapports-financiers": ["voir-rapports-financiers"],
   };
   const canOpenRoute = (key: RouteKey) => !routePermissions[key] || canAny(...routePermissions[key]!);
   const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_THEME_ID);
@@ -226,6 +232,23 @@ export default function App() {
   const [articles, setArticles] = useState<Article[]>([]);
   const [rapport, setRapport] = useState<Rapport | null>(null);
   const [rapportsArchives, setRapportsArchives] = useState<RapportInstantane[]>([]);
+  const [comptesComptables, setComptesComptables] = useState<CompteComptable[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [rapportFinancier, setRapportFinancier] = useState<RapportFinancier | null>(null);
+  const [financeFilters, setFinanceFilters] = useState({ annee: String(new Date().getFullYear()), mois: "", activite_id: "", utilisateur_id: "" });
+  const [accountDraft, setAccountDraft] = useState({ code: "", nom: "", classe: "depense", description: "" });
+  const [accountCategoryIds, setAccountCategoryIds] = useState<number[]>([]);
+  const [accountFormOpen, setAccountFormOpen] = useState(false);
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [accountClassFilter, setAccountClassFilter] = useState("all");
+  const [budgetDraft, setBudgetDraft] = useState({ annee: String(new Date().getFullYear()), mois: "", activite_id: "", categorie_id: "", categorie_ids: "", montant_prevu: "", libelle: "" });
+  const [editingAccount, setEditingAccount] = useState<CompteComptable | null>(null);
+  const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
+  const [budgetSearch, setBudgetSearch] = useState("");
+  const [budgetActivityFilter, setBudgetActivityFilter] = useState("");
+  const [budgetFormOpen, setBudgetFormOpen] = useState(false);
+  const [budgetSaving, setBudgetSaving] = useState(false);
   const [utilisateurs, setUtilisateurs] = useState<User[]>([]);
   const [typesActivites, setTypesActivites] = useState<TypeActivite[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -696,6 +719,51 @@ export default function App() {
     ]);
   }
 
+  async function chargerRapportFinancierMobile() {
+    const query = new URLSearchParams(Object.fromEntries(Object.entries(financeFilters).filter(([, value]) => value)));
+    setRapportFinancier((await api<{ donnees: RapportFinancier }>(`comptabilite/rapports?${query}`)).donnees);
+  }
+
+  async function sauvegarderCompteMobile() {
+    if (accountSaving) return;
+    const payload = { ...accountDraft, categorie_ids: accountCategoryIds };
+    if (!payload.code.trim() || !payload.nom.trim()) { Alert.alert(t("error"), t("requiredFields")); return; }
+    if (!can("gerer-plan-comptable")) return;
+    setAccountSaving(true);
+    try {
+      if (isDisconnected) { await enqueueOperation({ path: editingAccount ? `comptabilite/plan/${editingAccount.id}` : "comptabilite/plan", method: editingAccount ? "PUT" : "POST", payload: { ...payload, actif: true }, permission: "gerer-plan-comptable" }); setOfflineCount((await getQueue()).length); showToast(t("operationQueued")); }
+      else { await api(editingAccount ? `comptabilite/plan/${editingAccount.id}` : "comptabilite/plan", { method: editingAccount ? "PUT" : "POST", body: JSON.stringify({ ...payload, actif: true }) }); setComptesComptables((await api<{ donnees: CompteComptable[] }>("comptabilite/plan")).donnees); showToast(t("saved")); }
+      setEditingAccount(null); setAccountFormOpen(false); setAccountDraft({ code: "", nom: "", classe: "depense", description: "" }); setAccountCategoryIds([]);
+    } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
+    finally { setAccountSaving(false); }
+  }
+
+  async function sauvegarderBudgetMobile() {
+    if (budgetSaving) return;
+    if (!can("gerer-budgets") || !budgetDraft.montant_prevu) return;
+    const categorieIds = budgetDraft.categorie_ids ? budgetDraft.categorie_ids.split(",").map(Number).filter(Number.isFinite) : [];
+    const payload = { ...budgetDraft, annee: Number(budgetDraft.annee), mois: budgetDraft.mois ? Number(budgetDraft.mois) : null, activite_id: budgetDraft.activite_id ? Number(budgetDraft.activite_id) : null, categorie_id: categorieIds[0] ?? null, categorie_ids: categorieIds, montant_prevu: Number(budgetDraft.montant_prevu) };
+    setBudgetSaving(true);
+    try {
+      if (isDisconnected) { await enqueueOperation({ path: editingBudget ? `comptabilite/budgets/${editingBudget.id}` : "comptabilite/budgets", method: editingBudget ? "PUT" : "POST", payload, permission: "gerer-budgets" }); setOfflineCount((await getQueue()).length); showToast(t("operationQueued")); }
+      else { await api(editingBudget ? `comptabilite/budgets/${editingBudget.id}` : "comptabilite/budgets", { method: editingBudget ? "PUT" : "POST", body: JSON.stringify(payload) }); setBudgets((await api<{ donnees: Budget[] }>(`comptabilite/budgets?annee=${financeFilters.annee}`)).donnees); showToast(t("saved")); }
+      setEditingBudget(null); setBudgetFormOpen(false); setBudgetDraft((draft) => ({ ...draft, categorie_id: "", categorie_ids: "", montant_prevu: "", libelle: "" }));
+    } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("saveFailed")); }
+    finally { setBudgetSaving(false); }
+  }
+
+  async function supprimerComptabiliteMobile(kind: "plan" | "budgets", id: number) {
+    const permission = kind === "plan" ? "gerer-plan-comptable" : "gerer-budgets";
+    if (!can(permission)) return;
+    Alert.alert(t("deleteRecordTitle"), t("deleteRecordText"), [{ text: t("cancel"), style: "cancel" }, { text: t("delete"), style: "destructive", onPress: () => { void (async () => {
+      const path = `comptabilite/${kind}/${id}`;
+      try {
+        if (isDisconnected) { await enqueueOperation({ path, method: "DELETE", payload: null, permission }); setOfflineCount((await getQueue()).length); showToast(t("operationQueued")); }
+        else { await api(path, { method: "DELETE" }); if (kind === "plan") setComptesComptables((await api<{ donnees: CompteComptable[] }>("comptabilite/plan")).donnees); else setBudgets((await api<{ donnees: Budget[] }>(`comptabilite/budgets?annee=${financeFilters.annee}`)).donnees); showToast(t("recordDeleted")); }
+      } catch (error) { Alert.alert(t("error"), error instanceof Error ? error.message : t("deleteError")); }
+    })(); } }]);
+  }
+
   async function openRoute(nextRoute: RouteKey) {
     if (!canOpenRoute(nextRoute)) { showToast(t("permissionDenied")); return; }
     setRoute(nextRoute);
@@ -734,6 +802,9 @@ export default function App() {
         setRapport(bilan.donnees);
         setRapportsArchives(archives.donnees.data);
       }
+      if (nextRoute === "plan-comptable") setComptesComptables((await api<{ donnees: CompteComptable[] }>("comptabilite/plan")).donnees);
+      if (nextRoute === "budgets") setBudgets((await api<{ donnees: Budget[] }>(`comptabilite/budgets?annee=${financeFilters.annee}${financeFilters.mois ? `&mois=${financeFilters.mois}` : ""}`)).donnees);
+      if (nextRoute === "rapports-financiers") await chargerRapportFinancierMobile();
       if (nextRoute === "types-activites") setTypesActivites((await api<{ donnees: TypeActivite[] }>("types-activites")).donnees);
       if (nextRoute === "utilisateurs") setUtilisateurs((await api<{ donnees: User[] }>("utilisateurs")).donnees);
       if (nextRoute === "roles") {
@@ -905,7 +976,7 @@ export default function App() {
       return;
     }
 
-    const payload = { ...activiteDraft, gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id || null, attributs: parseJsonObject(activiteDraft.attributs) };
+    const payload = { ...activiteDraft, type_activite_id: Number(activiteDraft.type_activite_id), gerant_utilisateur_id: activiteDraft.gerant_utilisateur_id ? Number(activiteDraft.gerant_utilisateur_id) : null, montant_versement: Number(activiteDraft.montant_versement || 0), attributs: parseJsonObject(activiteDraft.attributs) };
     if (isDisconnected) {
       await enqueueOperation({ path: editingActivityId ? `activites/${editingActivityId}` : "activites", method: editingActivityId ? "PUT" : "POST", payload, permission: "gerer-les-activites" });
       setOfflineCount((await getQueue()).length);
@@ -1869,11 +1940,13 @@ export default function App() {
               <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuList} keyboardShouldPersistTaps="handled">
               {routes.filter(([key]) => canOpenRoute(key)).map(([key, label]) => {
                 const isUsersRoot = key === "utilisateurs";
+                const isAccountingRoot = key === "comptabilite";
                 const usersActive = route === "utilisateurs" || route === "roles" || route === "permissions";
                 const infoOpen = key === "infos" && (route === "infos" || route === "info-plateforme" || route === "info-compte");
                 return (
                 <View key={key}>
-                  <Pressable style={[styles.menuItem, (route === key || (isUsersRoot && usersActive) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuItemActive]} onPress={() => {
+                  <Pressable style={[styles.menuItem, (route === key || (isUsersRoot && usersActive) || (isAccountingRoot && (accountingMenuOpen || route === "plan-comptable" || route === "budgets" || route === "rapports-financiers")) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuItemActive]} onPress={() => {
+                    if (isAccountingRoot) { setAccountingMenuOpen((value) => !value); return; }
                     if (isUsersRoot) {
                       setUsersMenuOpen((value) => !value);
                       return;
@@ -1884,8 +1957,8 @@ export default function App() {
                     }
                     void openRoute(key);
                   }}>
-                    <Text style={[styles.menuText, (route === key || (isUsersRoot && usersActive) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuTextActive]}>{t(label)}</Text>
-                    {(isUsersRoot || key === "infos") && <Text style={[styles.menuChevron, (isUsersRoot ? (usersMenuOpen || usersActive) : infoOpen) && styles.menuChevronOpen]}>⌄</Text>}
+                    <Text style={[styles.menuText, (route === key || (isUsersRoot && usersActive) || (isAccountingRoot && (accountingMenuOpen || route === "plan-comptable" || route === "budgets" || route === "rapports-financiers")) || (key === "infos" && (route === "info-plateforme" || route === "info-compte"))) && styles.menuTextActive]}>{t(label)}</Text>
+                    {(isUsersRoot || isAccountingRoot || key === "infos") && <Text style={[styles.menuChevron, (isUsersRoot ? (usersMenuOpen || usersActive) : isAccountingRoot ? (accountingMenuOpen || route === "plan-comptable" || route === "budgets" || route === "rapports-financiers") : infoOpen) && styles.menuChevronOpen]}>⌄</Text>}
                   </Pressable>
                   {isUsersRoot && (usersMenuOpen || usersActive) && (
                     <View style={styles.submenuWrap}>
@@ -1909,6 +1982,7 @@ export default function App() {
                       </Pressable>
                     </View>
                   )}
+                  {isAccountingRoot && accountingMenuOpen && <View style={{ marginLeft: 18, marginBottom: 8, paddingVertical: 4, paddingLeft: 8, borderLeftWidth: 2, borderLeftColor: colors.line, backgroundColor: colors.surface, borderRadius: 8 }}>{([["plan-comptable", "chartOfAccounts"], ["budgets", "budgets"], ["rapports-financiers", "financialReports"]] as const).map(([child, label]) => <Pressable key={child} accessibilityRole="button" style={{ minHeight: 42, justifyContent: "center", paddingVertical: 9, paddingHorizontal: 12 }} onPress={() => { setAccountingMenuOpen(false); void openRoute(child); }}><Text style={{ color: route === child ? colors.blue : colors.text, fontWeight: route === child ? "700" : "500" }}>{t(label)}</Text></Pressable>)}</View>}
                   {key === "infos" && infoOpen && (
                     <View style={{ position: "absolute", top: 40, left: 10, width: 200, backgroundColor: colors.surface, borderRadius: 8, padding: 8, shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 10, elevation: 10, zIndex: 1000, borderWidth: 1, borderColor: colors.line }}>
                       <Pressable
@@ -1982,6 +2056,101 @@ export default function App() {
     if (user && !canOpenRoute(route)) {
       return <View style={[styles.card, { padding: 20 }]}><Text style={{ color: colors.text, fontWeight: "700" }}>{t("permissionDenied")}</Text></View>;
     }
+    if (route === "plan-comptable") {
+      const accountClasses = ["all", "actif", "passif", "revenu", "depense"];
+      const classForAccount = (item: CompteComptable) => item.classe === "capital" ? "passif" : item.classe;
+      const filteredAccounts = comptesComptables.filter((item) => (accountClassFilter === "all" || classForAccount(item) === accountClassFilter) && `${item.code} ${item.nom}`.toLocaleLowerCase().includes(accountSearch.trim().toLocaleLowerCase()));
+      const activeAccountCount = comptesComptables.filter((item) => item.actif).length;
+      const accountsWithBalance = comptesComptables.filter((item) => Number(item.solde ?? 0) !== 0).length;
+      const accountClassRows = [["actif", t("accountAssets"), comptesComptables.filter((item) => classForAccount(item) === "actif").length], ["passif", t("accountLiabilities"), comptesComptables.filter((item) => classForAccount(item) === "passif").length], ["revenu", t("accountRevenues"), comptesComptables.filter((item) => classForAccount(item) === "revenu").length], ["depense", t("accountExpenses"), comptesComptables.filter((item) => classForAccount(item) === "depense").length]] as const;
+      const maxAccountClassCount = Math.max(1, ...accountClassRows.map((item) => item[2]));
+      return <>
+      <SectionTitle title={t("chartOfAccounts")} subtitle={t("chartOfAccountsSubtitle")} />
+      <View style={{ flexDirection: "row", gap: 10 }}><View style={{ flex: 1 }}><Stat label={t("accountsList")} value={comptesComptables.length} /></View><View style={{ flex: 1 }}><Stat label={t("activeAccounts")} value={activeAccountCount} /></View></View>
+      <View style={{ flexDirection: "row", gap: 10, marginTop: 10, marginBottom: 14 }}><View style={{ flex: 1 }}><Stat label={t("accountsWithBalance")} value={accountsWithBalance} /></View><View style={{ flex: 1 }}><Stat label={t("balance")} value={money(comptesComptables.reduce((sum, item) => sum + Number(item.solde ?? 0), 0))} /></View></View>
+      <View style={[styles.card, { padding: 15, marginBottom: 14, backgroundColor: colors.surface, borderColor: colors.line }]}><Text style={{ color: colors.text, fontSize: 17, fontWeight: "800" }}>{t("classDistribution")}</Text><Text style={{ color: colors.muted, marginTop: 3, marginBottom: 14 }}>{t("accountCount").replace("{{count}}", String(comptesComptables.length))}</Text>{accountClassRows.map(([key, label, count]) => <View key={key} style={{ flexDirection: "row", alignItems: "center", gap: 9, marginBottom: 12 }}><Text style={{ color: colors.text, width: 78, fontSize: 12 }}>{label}</Text><View style={{ flex: 1, height: 8, borderRadius: 8, backgroundColor: colors.line, overflow: "hidden" }}><View style={{ width: `${count / maxAccountClassCount * 100}%`, height: 8, borderRadius: 8, backgroundColor: key === "revenu" ? colors.green : key === "depense" ? colors.red : key === "passif" ? colors.gold : colors.blue }} /></View><Text style={{ color: colors.text, width: 24, textAlign: "right", fontWeight: "700" }}>{count}</Text></View>)}<Text style={{ color: colors.muted, marginTop: 2 }}>{t("activeAccounts")}: {comptesComptables.length ? Math.round(activeAccountCount / comptesComptables.length * 100) : 0}%</Text></View>
+      {can("gerer-plan-comptable") && <Pressable style={[styles.primary, { alignSelf: "flex-end", marginBottom: 12, paddingHorizontal: 16 }]} onPress={() => { setEditingAccount(null); setAccountFormOpen((open) => !open); }}><Text style={styles.primaryText}>＋ {t("newAccount")}</Text></Pressable>}
+      <View style={[styles.card, { padding: 14, marginBottom: 14 }]}>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: "800" }}>{t("chartOfAccounts")}</Text>
+        <Text style={{ color: colors.muted, marginTop: 4 }}>{t("accountCount").replace("{{count}}", String(filteredAccounts.length))}</Text>
+        <Field label={t("searchAccounts")} value={accountSearch} onChangeText={setAccountSearch} placeholder={t("searchAccounts")} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 8 }}>{accountClasses.map((value) => { const count = value === "all" ? comptesComptables.length : comptesComptables.filter((item) => classForAccount(item) === value).length; const label = value === "all" ? t("all") : value === "actif" ? t("accountAssets") : value === "passif" ? t("accountLiabilities") : value === "revenu" ? t("accountRevenues") : t("accountExpenses"); return <Pressable key={value} onPress={() => setAccountClassFilter(value)} style={{ paddingHorizontal: 13, paddingVertical: 9, borderRadius: 18, backgroundColor: accountClassFilter === value ? colors.blue : colors.bg, borderWidth: 1, borderColor: accountClassFilter === value ? colors.blue : colors.line }}><Text style={{ color: accountClassFilter === value ? colors.onPrimary : colors.text, fontWeight: "700" }}>{label} · {count}</Text></Pressable>; })}</ScrollView>
+      </View>
+      {can("gerer-plan-comptable") && accountFormOpen && <FormCard title={t(editingAccount ? "editAccount" : "addAccount")}>
+        <Field label={t("accountCode")} value={accountDraft.code} onChangeText={(code) => setAccountDraft((draft) => ({ ...draft, code }))} />
+        <Field label={t("accountName")} value={accountDraft.nom} onChangeText={(nom) => setAccountDraft((draft) => ({ ...draft, nom }))} />
+        <Field label={t("description")} value={accountDraft.description} onChangeText={(description) => setAccountDraft((draft) => ({ ...draft, description }))} />
+        <ChoiceGroup label={t("class")} items={[{ id: "actif", nom: t("accountAsset") }, { id: "passif", nom: t("accountLiability") }, { id: "capital", nom: t("accountEquity") }, { id: "revenu", nom: t("accountIncome") }, { id: "depense", nom: t("accountExpense") }]} selected={accountDraft.classe} onSelect={(classe) => setAccountDraft((draft) => ({ ...draft, classe }))} />
+        <Text style={{ color: colors.muted, marginBottom: 8 }}>{t("assignCategories")}</Text>
+        {references.categories_transactions.map((item) => <Pressable key={item.id} onPress={() => setAccountCategoryIds((ids) => ids.includes(item.id) ? ids.filter((id) => id !== item.id) : [...ids, item.id])} style={{ padding: 11, marginBottom: 6, borderRadius: 10, borderWidth: 1, borderColor: accountCategoryIds.includes(item.id) ? colors.blue : colors.line, backgroundColor: accountCategoryIds.includes(item.id) ? `${colors.blue}12` : colors.surface }}><Text style={{ color: colors.text }}>{accountCategoryIds.includes(item.id) ? "✓  " : "　"}{item.nom}</Text></Pressable>)}
+        <Pressable disabled={accountSaving} style={[styles.primary, accountSaving && { opacity: 0.7 }]} onPress={() => void sauvegarderCompteMobile()}>{accountSaving ? <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9 }}><ActivityIndicator size="small" color={colors.onPrimary} /><Text style={styles.primaryText}>{t("saving")}</Text></View> : <Text style={styles.primaryText}>{t("save")}</Text>}</Pressable>
+        <Pressable disabled={accountSaving} style={styles.secondary} onPress={() => { setEditingAccount(null); setAccountFormOpen(false); setAccountDraft({ code: "", nom: "", classe: "depense", description: "" }); setAccountCategoryIds([]); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
+      </FormCard>}
+      <DataTable loading={refreshing} title={t("accountsList")} empty={t("noData")} heads={[t("accountCode"), t("accountName"), t("status"), t("balance"), t("actions")]} rows={filteredAccounts.map((item) => [item.code, item.nom, <Pill key={`status-${item.id}`} value={t(item.actif ? "userActive" : "userInactive")} />, money(item.solde ?? 0), can("gerer-plan-comptable") ? <View key={item.id} style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => { setEditingAccount(item); setAccountFormOpen(true); setAccountDraft({ code: item.code, nom: item.nom, classe: item.classe, description: item.description ?? "" }); setAccountCategoryIds(item.categories?.map((category) => category.id) ?? []); }} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => void supprimerComptabiliteMobile("plan", item.id)} /></View> : "-"])} />
+    </>;
+    }
+
+    if (route === "budgets") {
+      const filteredBudgets = budgets.filter((item) => (!budgetActivityFilter || String(item.activite_id ?? "") === budgetActivityFilter) && `${item.activite?.nom ?? ""} ${(item.categories ?? []).map((category) => category.nom).join(" ")} ${item.categorie?.nom ?? ""} ${item.compte?.nom ?? ""} ${item.libelle ?? ""}`.toLocaleLowerCase().includes(budgetSearch.trim().toLocaleLowerCase()));
+      const planned = filteredBudgets.reduce((sum, item) => sum + Number(item.montant_prevu), 0);
+      const spent = filteredBudgets.reduce((sum, item) => sum + Number(item.consomme ?? 0), 0);
+      const remaining = planned - spent;
+      return <>
+        <SectionTitle title={t("budgets")} subtitle={t("budgetsSubtitle")} />
+        {can("gerer-budgets") && <Pressable style={[styles.primary, { alignSelf: "flex-end", marginBottom: 12, paddingHorizontal: 16 }]} onPress={() => { setEditingBudget(null); setBudgetFormOpen((open) => !open); }}><Text style={styles.primaryText}>＋ {t("addBudget")}</Text></Pressable>}
+        {can("gerer-budgets") && budgetFormOpen && <FormCard title={t(editingBudget ? "editBudget" : "addBudget")}>
+          <Field label={t("year")} value={budgetDraft.annee} onChangeText={(annee) => setBudgetDraft((d) => ({ ...d, annee }))} keyboardType="numeric" />
+          <MonthSelect label={t("month")} value={budgetDraft.mois} onSelect={(mois) => setBudgetDraft((d) => ({ ...d, mois }))} />
+          <ChoiceGroup label={t("activity")} items={references.activites} selected={budgetDraft.activite_id} onSelect={(activite_id) => setBudgetDraft((d) => ({ ...d, activite_id }))} optional />
+          <ChoiceGroup label={t("category")} items={references.categories_transactions} selected={budgetDraft.categorie_ids} onSelect={(categorie_ids) => setBudgetDraft((d) => ({ ...d, categorie_ids }))} optional />
+          <Field label={t("plannedAmount")} value={budgetDraft.montant_prevu} onChangeText={(montant_prevu) => setBudgetDraft((d) => ({ ...d, montant_prevu }))} keyboardType="decimal-pad" />
+          <Field label={t("description")} value={budgetDraft.libelle} onChangeText={(libelle) => setBudgetDraft((d) => ({ ...d, libelle }))} />
+          <Pressable disabled={budgetSaving} style={[styles.primary, budgetSaving && { opacity: 0.7 }]} onPress={() => void sauvegarderBudgetMobile()}>{budgetSaving ? <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9 }}><ActivityIndicator size="small" color={colors.onPrimary} /><Text style={styles.primaryText}>{t("saving")}</Text></View> : <Text style={styles.primaryText}>{t("save")}</Text>}</Pressable>
+          <Pressable disabled={budgetSaving} style={styles.secondary} onPress={() => { setEditingBudget(null); setBudgetFormOpen(false); setBudgetDraft({ annee: String(new Date().getFullYear()), mois: "", activite_id: "", categorie_id: "", categorie_ids: "", montant_prevu: "", libelle: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>
+        </FormCard>}
+        <View style={{ flexDirection: "row", gap: 10, marginBottom: 10 }}><View style={{ flex: 1 }}><Stat label={t("plannedAmount")} value={money(planned)} /></View><View style={{ flex: 1 }}><Stat label={t("spent")} value={money(spent)} /></View></View>
+        <View style={{ flexDirection: "row", gap: 10, marginBottom: 10 }}><View style={{ flex: 1 }}><Stat label={t("remaining")} value={money(remaining)} /></View><View style={{ flex: 1 }}><Stat label={t("budgetUsage")} value={`${planned ? Math.round(spent / planned * 100) : 0}%`} /></View></View>
+        <View style={{ flexDirection: "row", gap: 10, marginBottom: 14 }}><View style={{ flex: 1 }}><Stat label={t("budgetCount")} value={filteredBudgets.length} /></View><View style={{ flex: 1 }}><Stat label={t("budgetAlerts")} value={filteredBudgets.filter((item) => Number(item.montant_prevu) > 0 && Number(item.consomme ?? 0) >= Number(item.montant_prevu) * .8).length} /></View></View>
+        <View style={[styles.card, { padding: 15, marginBottom: 14 }]}>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "800" }}>{t("budgetProgress")}</Text>
+          <Text style={{ color: colors.muted, marginTop: 3, marginBottom: 12 }}>{t("budgetProgressSubtitle")}</Text>
+          <Field label={t("year")} value={financeFilters.annee} onChangeText={(annee) => setFinanceFilters((f) => ({ ...f, annee }))} keyboardType="numeric" />
+          <MonthSelect label={t("month")} value={financeFilters.mois} onSelect={(mois) => setFinanceFilters((f) => ({ ...f, mois }))} />
+          <ChoiceGroup label={t("activity")} items={references.activites} selected={budgetActivityFilter} onSelect={setBudgetActivityFilter} optional />
+          <Pressable style={styles.secondary} onPress={() => void openRoute("budgets")}><Text style={styles.secondaryText}>{t("filter")}</Text></Pressable>
+          {filteredBudgets.map((item) => { const ratio = Number(item.montant_prevu) > 0 ? Number(item.consomme ?? 0) / Number(item.montant_prevu) : 0; const used = Math.min(20, Math.round(Math.min(1, ratio) * 20)); const categoryLabel = item.categories?.length ? item.categories.map((category) => category.nom).join(", ") : item.categorie?.nom; return <View key={item.id} style={{ marginTop: 17, paddingTop: 13, borderTopWidth: 1, borderTopColor: colors.line }}><View style={{ flexDirection: "row", justifyContent: "space-between", gap: 10, marginBottom: 8 }}><Text style={{ color: colors.text, fontWeight: "700", flex: 1 }}>{item.activite?.nom ?? item.compte?.nom ?? categoryLabel ?? item.libelle ?? t("budgetWithoutActivity")} · {item.mois ?? t("allMonths")}/{item.annee}</Text><Text style={{ color: ratio > 1 ? colors.gold : colors.muted, fontWeight: "700" }}>{Math.round(ratio * 100)}%</Text></View><View style={{ flexDirection: "row", gap: 4, flexWrap: "wrap" }}>{Array.from({ length: 20 }, (_, index) => <View key={index} style={{ width: 13, height: 13, borderRadius: 4, backgroundColor: index < used ? (ratio > 1 ? colors.gold : colors.blue) : colors.surface, borderWidth: index < used ? 0 : 1, borderColor: colors.line, borderStyle: index < used ? "solid" : "dashed" }} />)}</View><Text style={{ color: colors.muted, marginTop: 7 }}>{money(item.consomme ?? 0)} / {money(item.montant_prevu)}</Text></View>; })}
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 16 }}><Text style={{ color: colors.muted }}>● {t("spent")}</Text><Text style={{ color: colors.muted }}>◌ {t("remaining")}</Text><Text style={{ color: colors.muted }}>● {t("overBudget")}</Text></View>
+        </View>
+        <View style={[styles.card, { padding: 14 }]}><Text style={{ color: colors.text, fontSize: 18, fontWeight: "800" }}>{t("recentBudgets")}</Text><Text style={{ color: colors.muted, marginTop: 3, marginBottom: 10 }}>{t("budgetRecentSubtitle")}</Text><Field label={t("filterBudgets")} value={budgetSearch} onChangeText={setBudgetSearch} placeholder={t("filterBudgets")} /></View>
+        <DataTable loading={refreshing} title={t("recentBudgets")} empty={t("noData")} heads={[t("period"), t("activity"), t("category"), t("plannedAmount"), t("spent"), t("remaining"), t("actions")]} rows={filteredBudgets.map((item) => [`${item.mois ?? t("allMonths")}/${item.annee}`, item.activite?.nom ?? "—", item.categories?.length ? item.categories.map((category) => category.nom).join(", ") : item.categorie?.nom ?? "—", money(item.montant_prevu), money(item.consomme ?? 0), money(item.solde ?? 0), can("gerer-budgets") ? <View key={item.id} style={{ flexDirection: "row", gap: 8 }}><ActionIconButton icon="edit" label={t("edit")} onPress={() => { setEditingBudget(item); setBudgetFormOpen(true); setBudgetDraft({ annee: String(item.annee), mois: item.mois ? String(item.mois) : "", activite_id: item.activite_id ? String(item.activite_id) : "", categorie_id: item.categorie_id ? String(item.categorie_id) : "", categorie_ids: (item.categories?.length ? item.categories.map((category) => category.id) : item.categorie ? [item.categorie.id] : []).join(","), montant_prevu: String(item.montant_prevu), libelle: item.libelle ?? "" }); }} /><ActionIconButton icon="delete" label={t("delete")} danger onPress={() => void supprimerComptabiliteMobile("budgets", item.id)} /></View> : "-"])} />
+      </>;
+    }
+
+    if (route === "rapports-financiers") {
+      const monthlyRows = rapportFinancier?.mensuel ?? [];
+      const maxMonthlyValue = Math.max(1, ...monthlyRows.flatMap((item) => [item.revenus, item.depenses]));
+      const topActivity = [...(rapportFinancier?.activites ?? [])].sort((a, b) => (b.revenus - b.depenses) - (a.revenus - a.depenses))[0];
+      const expenseShare = (rapportFinancier?.totaux.revenus ?? 0) > 0 ? Math.round((rapportFinancier?.totaux.depenses ?? 0) / (rapportFinancier?.totaux.revenus ?? 1) * 100) : 0;
+      return <>
+      <SectionTitle title={t("financialReports")} subtitle={t("financialReportsSubtitle")} />
+      <FormCard title={t("periodFilter")}>
+        <Field label={t("year")} value={financeFilters.annee} onChangeText={(annee) => setFinanceFilters((f) => ({ ...f, annee }))} keyboardType="numeric" />
+        <MonthSelect label={t("month")} value={financeFilters.mois} onSelect={(mois) => setFinanceFilters((f) => ({ ...f, mois }))} />
+        <ChoiceGroup label={t("activity")} items={references.activites} selected={financeFilters.activite_id} onSelect={(activite_id) => setFinanceFilters((f) => ({ ...f, activite_id }))} optional />
+        <ChoiceGroup label={t("user")} items={references.utilisateurs} selected={financeFilters.utilisateur_id} onSelect={(utilisateur_id) => setFinanceFilters((f) => ({ ...f, utilisateur_id }))} optional />
+        <Pressable style={styles.primary} onPress={() => void chargerRapportFinancierMobile()}><Text style={styles.primaryText}>{t("filter")}</Text></Pressable>
+      </FormCard>
+      <View style={{ flexDirection: "row", gap: 10, marginBottom: 10 }}><View style={{ flex: 1 }}><Stat label={t("income")} value={money(rapportFinancier?.totaux.revenus)} /></View><View style={{ flex: 1 }}><Stat label={t("decaissements")} value={money(rapportFinancier?.totaux.depenses)} /></View></View>
+      <View style={{ flexDirection: "row", gap: 10, marginBottom: 10 }}><View style={{ flex: 1 }}><Stat label={t("result")} value={money(rapportFinancier?.totaux.resultat)} /></View><View style={{ flex: 1 }}><Stat label={t("transactions")} value={rapportFinancier?.totaux.transactions ?? 0} /></View></View>
+      <View style={{ flexDirection: "row", gap: 10, marginBottom: 14 }}><View style={{ flex: 1 }}><Stat label={t("expenseRatio")} value={`${expenseShare}%`} /></View><View style={{ flex: 1 }}><Stat label={t("reportActivityCount")} value={rapportFinancier?.activites.length ?? 0} /></View></View>
+      <View style={[styles.card, { padding: 15, backgroundColor: colors.surface, borderColor: colors.line }]}><Text style={{ color: colors.text, fontSize: 17, fontWeight: "800" }}>{t("reportHighlights")}</Text><Text style={{ color: colors.muted, marginTop: 3 }}>{t("financialReportsSubtitle")}</Text><View style={{ marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.line }}><Text style={{ color: colors.muted, fontSize: 12 }}>{t("bestActivity")}</Text><Text style={{ color: colors.text, fontSize: 16, fontWeight: "800", marginTop: 3 }}>{topActivity?.nom ?? "—"}</Text><Text style={{ color: colors.green, fontWeight: "700", marginTop: 2 }}>{topActivity ? money(topActivity.revenus - topActivity.depenses) : t("noFinancialData")}</Text></View><View style={{ marginTop: 15 }}><View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 6 }}><Text style={{ color: colors.muted }}>{t("expenseRatio")}</Text><Text style={{ color: colors.text, fontWeight: "700" }}>{expenseShare}%</Text></View><View style={{ height: 8, borderRadius: 8, overflow: "hidden", backgroundColor: colors.line }}><View style={{ width: `${Math.min(100, expenseShare)}%`, height: 8, backgroundColor: colors.red }} /></View></View></View>
+      <View style={[styles.card, { padding: 15, backgroundColor: colors.surface, borderColor: colors.line }]}><Text style={{ color: colors.text, fontSize: 17, fontWeight: "800" }}>{t("monthlyTrend")}</Text><Text style={{ color: colors.muted, marginTop: 3, marginBottom: 14 }}>{t("incomeExpenseComparison")}</Text>{monthlyRows.length ? monthlyRows.map((item) => <View key={item.periode} style={{ marginBottom: 15 }}><View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8, marginBottom: 7 }}><Text style={{ color: colors.text, fontWeight: "700" }}>{item.periode}</Text><Text style={{ color: colors.muted, fontSize: 12 }}>{money(item.revenus - item.depenses)}</Text></View><View style={{ flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 4 }}><Text style={{ width: 56, color: colors.muted, fontSize: 11 }}>{t("income")}</Text><View style={{ flex: 1, height: 7, borderRadius: 7, overflow: "hidden", backgroundColor: colors.line }}><View style={{ width: `${Math.max(2, item.revenus / maxMonthlyValue * 100)}%`, height: 7, backgroundColor: colors.green }} /></View><Text style={{ width: 80, textAlign: "right", color: colors.text, fontSize: 11 }}>{money(item.revenus)}</Text></View><View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}><Text style={{ width: 56, color: colors.muted, fontSize: 11 }}>{t("decaissements")}</Text><View style={{ flex: 1, height: 7, borderRadius: 7, overflow: "hidden", backgroundColor: colors.line }}><View style={{ width: `${Math.max(2, item.depenses / maxMonthlyValue * 100)}%`, height: 7, backgroundColor: colors.red }} /></View><Text style={{ width: 80, textAlign: "right", color: colors.text, fontSize: 11 }}>{money(item.depenses)}</Text></View></View>) : <Text style={{ color: colors.muted, paddingVertical: 14 }}>{t("noFinancialData")}</Text>}</View>
+      <DataTable loading={refreshing} title={t("byActivity")} empty={t("noData")} heads={[t("activity"), t("income"), t("decaissements"), t("result")]} rows={(rapportFinancier?.activites ?? []).map((item) => [item.nom, money(item.revenus), money(item.depenses), money(item.revenus - item.depenses)])} />
+      <DataTable loading={refreshing} title={t("byAccount")} empty={t("noData")} heads={[t("accountCode"), t("accountName"), t("income"), t("decaissements"), t("result")]} rows={(rapportFinancier?.comptes ?? []).map((item) => [item.code, item.nom, money(item.revenus), money(item.depenses), money(item.revenus - item.depenses)])} />
+      <DataTable loading={refreshing} title={t("byUser")} empty={t("noData")} heads={[t("user"), t("transactions"), t("income"), t("decaissements")]} rows={(rapportFinancier?.utilisateurs ?? []).map((item) => [item.nom, item.nombre, money(item.revenus), money(item.depenses)])} />
+      </>;
+    }
+
     if (route === "tableau-bord") {
       const resume = dashboard.resume;
       return (
@@ -2036,14 +2205,14 @@ export default function App() {
         <>
           <SectionTitle title={t("activities")} subtitle={t("activitiesSubtitle")} />
           <FormCard title={t("newActivity")}>
-            <ChoiceGroup label={t("type")} items={references.types_activites} selected={activiteDraft.type_activite_id} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, type_activite_id: value }))} />
-            <ChoiceGroup label={t("assignedManager")} items={references.utilisateurs} selected={activiteDraft.gerant_utilisateur_id} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, gerant_utilisateur_id: value }))} optional />
+            <SingleChoice label={t("type")} items={references.types_activites} value={activiteDraft.type_activite_id} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, type_activite_id: value }))} />
+            <SingleChoice label={t("assignedManager")} items={references.utilisateurs} value={activiteDraft.gerant_utilisateur_id} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, gerant_utilisateur_id: value }))} optional />
             <Field label={t("code")} value={activiteDraft.code} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, code: value }))} placeholder="MOTO-04" />
             <Field label={t("name")} value={activiteDraft.nom} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, nom: value }))} placeholder={t("newActivity")} />
             <Field label={t("expectedInstallment")} value={activiteDraft.montant_versement} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, montant_versement: value }))} keyboardType="numeric" />
             <Field label={t("startDate")} value={activiteDraft.date_demarrage} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, date_demarrage: value }))} placeholder="YYYY-MM-DD" />
-            <ChoiceGroup label={t("status")} items={statusOptions} selected={activiteDraft.statut} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, statut: value }))} />
-            <Field label={t("jsonAttributes")} value={activiteDraft.attributs} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, attributs: value }))} placeholder='{"plaque":"1234CI"}' multiline />
+            <SingleChoice label={t("status")} items={statusOptions} value={activiteDraft.statut} onSelect={(value) => setActiviteDraft((draft) => ({ ...draft, statut: value }))} />
+            <Field label={t("jsonAttributes")} value={activiteDraft.attributs} onChangeText={(value) => setActiviteDraft((draft) => ({ ...draft, attributs: value }))} placeholder='Ecrire un commentaire....' multiline />
             <Pressable disabled={recordSaving} style={[styles.primary, recordSaving && { opacity: 0.65 }]} onPress={() => void submitActiviteMobile()}>{recordSaving ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.primaryText}>{editingActivityId ? t("saveChanges") : t("save")}</Text>}</Pressable>
             {editingActivityId !== null && <Pressable style={styles.secondary} onPress={() => { setEditingActivityId(null); setActiviteDraft({ type_activite_id: "", gerant_utilisateur_id: "", code: "", nom: "", montant_versement: "0", date_demarrage: today(), statut: "actif", attributs: "" }); }}><Text style={styles.secondaryText}>{t("cancel")}</Text></Pressable>}
           </FormCard>
@@ -2070,7 +2239,7 @@ export default function App() {
       return (
         <>
           <SectionTitle title={t("installments")} subtitle={t("installmentsSubtitle")} />
-          <TransactionFormCard type="revenu" />
+          {renderTransactionFormCard("revenu")}
           <DataTable
             loading={refreshing}
             title={t("deadlines")}
@@ -2092,7 +2261,7 @@ export default function App() {
       return (
         <>
           <SectionTitle title={t("expenses")} subtitle={t("expensesSubtitle")} />
-          <TransactionFormCard type="decaissement" />
+          {renderTransactionFormCard("decaissement")}
           <DataTable
             loading={refreshing}
             title={t("history")}
@@ -2713,7 +2882,7 @@ export default function App() {
     );
   }
 
-  function TransactionFormCard({ type }: { type: "revenu" | "decaissement" }) {
+  function renderTransactionFormCard(type: "revenu" | "decaissement") {
     const categories = references.categories_transactions.filter((item) => item.nature === type);
     return (
       <FormCard title={editingTransactionId ? t("edit") : type === "revenu" ? t("newInstallment") : t("newExpense")}>
@@ -2862,6 +3031,74 @@ function ChoiceGroup({
       />
     </View>
   );
+}
+
+function MonthSelect({ label, value, onSelect }: { label: string; value: string; onSelect: (value: string) => void }) {
+  const { styles, colors } = useAppTheme();
+  const { t, loading } = useAppLocale();
+  const fontFamily = useAppFontFamily();
+  const items = [
+    { value: "", label: t("allMonths") },
+    ...Array.from({ length: 12 }, (_, index) => ({ value: String(index + 1), label: t(`month${index + 1}`) })),
+  ];
+  return <View style={styles.field}>
+    <Text style={styles.inputLabel}>{label}</Text>
+    <Dropdown
+      data={items}
+      labelField="label"
+      valueField="value"
+      value={value}
+      onChange={(item) => onSelect(String(item.value))}
+      placeholder={loading ? t("loadingData") : t("allMonths")}
+      style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg }}
+      containerStyle={{ borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }}
+      selectedTextStyle={{ color: colors.text, fontSize: 14, fontFamily }}
+      itemTextStyle={{ color: colors.text, fontSize: 14, fontFamily }}
+      itemContainerStyle={{ backgroundColor: colors.surface }}
+      activeColor={`${colors.blue}22`}
+      placeholderStyle={{ color: colors.muted, fontSize: 14, fontFamily }}
+      fontFamily={fontFamily}
+      renderRightIcon={() => loading ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={{ color: colors.muted }}>⌄</Text>}
+      accessibilityLabel={label}
+    />
+  </View>;
+}
+
+function SingleChoice({ label, items, value, onSelect, optional = false }: { label: string; items: Array<{ id: string | number; nom: string; code?: string }>; value: string; onSelect: (value: string) => void; optional?: boolean }) {
+  const { styles, colors } = useAppTheme();
+  const { t, loading } = useAppLocale();
+  const fontFamily = useAppFontFamily();
+  const data = items.map((item) => {
+    const itemValue = String(item.id);
+    const translatedName = t(itemValue);
+    const name = translatedName !== itemValue ? translatedName : item.nom;
+    return { value: itemValue, label: item.code ? `${item.code} - ${name}` : name };
+  });
+  return <View style={styles.field}>
+    <Text style={styles.inputLabel}>{label}</Text>
+    <Dropdown
+      data={data}
+      labelField="label"
+      valueField="value"
+      value={value}
+      onChange={(item) => onSelect(String(item.value))}
+      placeholder={loading ? t("loadingData") : optional ? t("none") : label}
+      search
+      searchPlaceholder={t("filter")}
+      style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg }}
+      containerStyle={{ borderRadius: 10, borderColor: colors.line, backgroundColor: colors.surface }}
+      selectedTextStyle={{ color: colors.text, fontSize: 14, fontFamily }}
+      itemTextStyle={{ color: colors.text, fontSize: 14, fontFamily }}
+      itemContainerStyle={{ backgroundColor: colors.surface }}
+      activeColor={`${colors.blue}22`}
+      placeholderStyle={{ color: colors.muted, fontSize: 14, fontFamily }}
+      inputSearchStyle={{ borderRadius: 8, color: colors.text, borderColor: colors.line, fontFamily }}
+      searchPlaceholderTextColor={colors.muted}
+      fontFamily={fontFamily}
+      renderRightIcon={() => loading ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={{ color: colors.muted }}>⌄</Text>}
+      accessibilityLabel={label}
+    />
+  </View>;
 }
 
 function KoueSpinner({ compact = false }: { compact?: boolean }) {

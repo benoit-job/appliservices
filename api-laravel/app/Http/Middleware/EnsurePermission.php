@@ -23,9 +23,10 @@ class EnsurePermission
 
         $role = $user->role()->with('permissions:id,slug')->first();
         $granted = $role?->permissions->pluck('slug')->all() ?? [];
-        $allowed = $anyPermission
+        $isSystemAdministrator = in_array($role?->slug, ['proprietaire', 'super-admin-plateformes'], true);
+        $allowed = $isSystemAdministrator || ($anyPermission
             ? count(array_intersect($permissionSlugs, $granted)) > 0
-            : count($permissionSlugs) === 1 && in_array($permissionSlugs[0], $granted, true);
+            : count($permissionSlugs) === 1 && in_array($permissionSlugs[0], $granted, true));
 
         if (! $allowed) {
             return response()->json(['statut' => 'erreur', 'message' => 'Vous n’avez pas la permission d’effectuer cette action.'], 403);

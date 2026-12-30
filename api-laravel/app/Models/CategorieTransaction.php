@@ -13,7 +13,7 @@ class CategorieTransaction extends Model
 
     protected $table = 'categories_transactions';
 
-    protected $fillable = ['plateforme_id', 'type_activite_id', 'nom', 'nature', 'actif', 'select_values'];
+    protected $fillable = ['plateforme_id', 'type_activite_id', 'compte_comptable_id', 'nom', 'nature', 'actif', 'select_values'];
 
     protected $casts = ['actif' => 'boolean', 'select_values' => 'array'];
 
@@ -25,5 +25,10 @@ class CategorieTransaction extends Model
     public function plateforme(): BelongsTo
     {
         return $this->belongsTo(Plateforme::class);
+    }
+
+    public function compteComptable(): BelongsTo
+    {
+        return $this->belongsTo(CompteComptable::class, 'compte_comptable_id');
     }
 }
